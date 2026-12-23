@@ -36,3 +36,19 @@ func TestLiveMgtv(t *testing.T) {
 		t.Fatalf("MediaURL 异常: %s", res.MediaURL)
 	}
 }
+
+func TestLiveQQVideo(t *testing.T) {
+	res, err := ResolveQQVideo(context.Background(),
+		"https://v.qq.com/x/cover/mzc002000tqsinr/w41030yqiqq.html", nil)
+	if err != nil {
+		t.Fatalf("线上解析失败: %v", err)
+	}
+	t.Logf("VideoID=%s Title=%q Duration=%ds Qualities=%v", res.VideoID, res.Title, res.Duration, res.Qualities)
+	t.Logf("MediaURL=%s", res.MediaURL)
+	if res.Title == "" || res.Title == "vqq-video video #w41030yqiqq" {
+		t.Fatalf("标题应为 API 真实值，实得 %q", res.Title)
+	}
+	if !strings.Contains(res.MediaURL, ".m3u8") {
+		t.Fatalf("MediaURL 应为 HLS 清单: %s", res.MediaURL)
+	}
+}
