@@ -491,8 +491,17 @@ func (y *YTDLP) Download(ctx context.Context, url string, opts DownloadOpts, onP
 	if opts.EmbedMetadata {
 		args = append(args, "--embed-metadata")
 	}
+	// NFO 的数据底档（download.write_nfo）：逐条目 <名字>.info.json；
+	// 合集的列表级 metafile 不要——一份就够了，多一份是目录垃圾。
+	if opts.WriteInfoJSON {
+		args = append(args, "--write-info-json", "--no-write-playlist-metafiles")
+	}
 	if opts.HTTPProxy != "" {
 		args = append(args, "--proxy", opts.HTTPProxy)
+	}
+	if opts.Referer != "" {
+		// 平台媒体 CDN 校验站内 Referer（芒果TV 实测必带，缺失 403/风控）。
+		args = append(args, "--referer", opts.Referer)
 	}
 	args = append(args, url)
 
@@ -1199,9 +1208,16 @@ func platformOf(extractorKey, url string) string {
 		return "tencent"
 	case hostMatches(host, "iqiyi.com"):
 		return "iqiyi"
+	case hostMatches(host, "mgtv.com"):
+		return "mgtv"
 	case hostMatches(host, "weixin.qq.com"), hostMatches(host, "channels.weixin.qq.com"),
 		hostMatches(host, "finder.video.qq.com"):
 		return "wechat"
+	}
+	// 直链媒体（generic extractor 的产物）：如实标「直链」，不再冒充「通用网页」。
+	// 放在站点 switch 之后——finder.video.qq.com/…mp4 这类站点自有直链仍归 wechat。
+	if IsDirectMediaURL(url) {
+		return "direct"
 	}
 	return "web"
 }

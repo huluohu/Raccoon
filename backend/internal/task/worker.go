@@ -154,6 +154,9 @@ func (w *Worker) Run(ctx context.Context, t *store.Task) {
 		PlaylistItems:  t.PlaylistItems,
 		WriteThumbnail: w.mgr.cfg.GetBool("download.save_thumbnail"),
 		EmbedMetadata:  w.mgr.cfg.GetBool("download.embed_metadata"),
+		// NFO 伴随文件（download.write_nfo）：先落 .info.json 底档，
+		// post 阶段据此在视频旁生成同名 .nfo。
+		WriteInfoJSON: w.mgr.cfg.GetBool("download.write_nfo"),
 	}
 	var lastWrite time.Time
 	// 播放列表（合集/频道）进度聚合：yt-dlp 逐条目下载，单个条目的百分比/字节
@@ -297,6 +300,20 @@ func (w *Worker) Run(ctx context.Context, t *store.Task) {
 	// ffprobe 产物校验（warn 级别，不影响 done 终态）。
 	// ffprobe 不可用时自动跳过（降级而非失败）。
 	w.probeFiles(t.ID, files)
+	// NFO 伴随文件（download.write_nfo）：元数据随文件交付——NAS 媒体库
+	// （Jellyfin/Emby/Kodi/Plex）扫到同名 .nfo 直接出标题/简介/封面，
+	// 不再联网刮削；.info.json 同时是媒体库 AI 刮削的素材来源。
+	if w.mgr.cfg.GetBool("download.write_nfo") {
+		if n := WriteNFOFiles(files, NFOFallback{
+			ShowTitle: res.Title,
+			Studio:    res.Uploader,
+			Thumb:     res.Thumbnail,
+			Duration:  res.Duration,
+		}); n > 0 {
+			_ = w.mgr.st.AppendEvent(t.ID, "info", "nfo_written",
+				fmt.Sprintf("已生成 %d 个 NFO 元数据文件", n), "")
+		}
+	}
 	w.finish(t, files, res.Duration, plat, res.Uploader)
 }
 
@@ -869,7 +886,7 @@ func guessKind(ext string) string {
 		return "image"
 	case ".srt", ".vtt", ".ass":
 		return "subtitle"
-	case ".json", ".info.json", ".description", ".txt":
+	case ".json", ".info.json", ".description", ".txt", ".nfo":
 		return "metadata"
 	}
 	return "other"

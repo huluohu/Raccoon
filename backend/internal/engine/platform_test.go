@@ -91,7 +91,7 @@ func TestPlatformOf_既有平台不受影响(t *testing.T) {
 		{"https://weixin.qq.com/s/abc", "wechat"},
 		{"https://www.iqiyi.com/v_19rr7depxo.html", "iqiyi"},
 		{"https://www.youku.com/v_show/id_x", "youku"},
-		{"https://example.com/video.mp4", "web"},
+		{"https://example.com/video.mp4", "direct"},
 	}
 	for _, c := range cases {
 		if got := platformOf("", c.url); got != c.want {

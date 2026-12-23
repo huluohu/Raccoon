@@ -64,6 +64,10 @@ var Registry = []Setting{
 	// mkv/webm 走 ffmpeg。默认关：目录里多出 .jpg/.info 文件不是所有人都想要。
 	{Key: "download.save_thumbnail", Label: "保存封面图", Desc: "封面图落盘（jpg，与视频同目录）；默认开——媒体库的封面就来自它", Default: true, Effective: NextTask},
 	{Key: "download.embed_metadata", Label: "写入元数据", Desc: "标题/作者等元数据写入媒体文件（需 ffmpeg/mutagen）", Default: false, Effective: NextTask},
+	// NFO 伴随文件：元数据随文件交付，NAS 媒体库（Jellyfin/Emby/Kodi/Plex）
+	// 扫描时优先用同名 .nfo、不再联网刮削；.info.json 是它的数据底档，
+	// 也是媒体库 AI 刮削的素材来源。默认开：这是「下载器标配」而非可选项。
+	{Key: "download.write_nfo", Label: "生成 NFO 元数据文件", Desc: "下载完成时在视频旁写同名 .nfo 与 .info.json（Kodi/Jellyfin/Emby/Plex 通用，媒体库直接识别标题/简介/封面）", Default: true, Effective: NextTask},
 	{Key: "subscription.interval_min", Label: "订阅检查间隔", Desc: "订阅检查间隔（分钟）", Default: 30, Effective: NextTask},
 	{Key: "live.check_interval_sec", Label: "开播检测间隔", Desc: "直播开播检测间隔（秒）", Default: 60, Effective: NextTask},
 	{Key: "live.segment_min", Label: "录制分段时长", Desc: "直播录制分段（分钟）", Default: 60, Effective: NextTask},

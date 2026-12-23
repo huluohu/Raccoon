@@ -84,6 +84,39 @@ func IsMagnet(rawURL string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(rawURL)), "magnet:")
 }
 
+// directMediaExts 直链媒体的路径扩展名（小写，含点）。
+// 视频容器 + 流媒体清单 + 纯音频；页面路径（.html/.htm）刻意不收——
+// 带 .html 的 URL 是「页面」，解析归 yt-dlp 的站点 extractor。
+var directMediaExts = []string{
+	".mp4", ".mkv", ".webm", ".mov", ".ts", ".flv", ".avi",
+	".m3u8", ".mpd",
+	".mp3", ".m4a", ".aac", ".flac", ".opus", ".wav", ".ogg",
+}
+
+// IsDirectMediaURL 判断 URL 是否直接指向媒体文件（「直链」）。
+//
+// 直链不需要平台解析器，yt-dlp 的 generic extractor 就能下；显式识别它是
+// 为了：① EngineFor 不把图站域名下的媒体直链（i.redd.it/xxx.mp4）误路由
+// 到 gallery-dl；② 平台徽章能如实显示「直链」而不是「通用网页」。
+func IsDirectMediaURL(rawURL string) bool {
+	s := strings.TrimSpace(rawURL)
+	// 去掉 query / fragment：媒体直链几乎都带防盗链 token。
+	if i := strings.IndexAny(s, "?#"); i >= 0 {
+		s = s[:i]
+	}
+	if !strings.HasPrefix(strings.ToLower(s), "http://") && !strings.HasPrefix(strings.ToLower(s), "https://") {
+		return false
+	}
+	base := s[strings.LastIndex(s, "/")+1:]
+	lower := strings.ToLower(base)
+	for _, ext := range directMediaExts {
+		if strings.HasSuffix(lower, ext) {
+			return true
+		}
+	}
+	return false
+}
+
 // musicHosts 音乐平台域名 → 平台标识。
 //
 // 说明：Apple Music 与 YT Music 的内容 yt-dlp 已能解析（其 extractor 覆盖这两个站），

@@ -79,6 +79,12 @@ type (
 		WriteThumbnail bool
 		// EmbedMetadata 标题/作者写入媒体文件（--embed-metadata）。
 		EmbedMetadata bool
+		// WriteInfoJSON 逐条目元数据底档（--write-info-json；worker 据此在视频旁
+		// 生成同名 .nfo）。--no-write-playlist-metafiles 防合集再落一份列表级 JSON。
+		WriteInfoJSON bool
+		// Referer 下载请求的 Referer 头（--referer）。芒果TV 等站点的媒体 CDN
+		// 校验 Referer 必须是站内页；直链任务不需要，平台引擎自己注入。
+		Referer string
 	}
 )
 
