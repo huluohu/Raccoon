@@ -16,6 +16,8 @@ export const CONTENT_PLATFORMS = [
   'youku',
   'tencent',
   'iqiyi',
+  'xigua',
+  'kuaishou',
   'weibo',
   'xiaohongshu',
   'netease',

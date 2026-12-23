@@ -190,6 +190,10 @@ func cookieDomainFor(platform string) string {
 		return ".douyin.com"
 	case "tiktok":
 		return ".tiktok.com"
+	case "xigua":
+		return ".ixigua.com"
+	case "kuaishou":
+		return ".kuaishou.com"
 	case "weibo":
 		return ".weibo.com"
 	case "twitter":

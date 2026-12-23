@@ -1208,6 +1208,10 @@ func platformOf(extractorKey, url string) string {
 		return "tencent"
 	case hostMatches(host, "iqiyi.com"):
 		return "iqiyi"
+	case hostMatches(host, "ixigua.com"):
+		return "xigua"
+	case hostMatches(host, "kuaishou.com"):
+		return "kuaishou"
 	case hostMatches(host, "mgtv.com"):
 		return "mgtv"
 	case hostMatches(host, "weixin.qq.com"), hostMatches(host, "channels.weixin.qq.com"),

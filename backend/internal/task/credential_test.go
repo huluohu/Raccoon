@@ -127,6 +127,10 @@ func TestCookieDomainFor(t *testing.T) {
 		"tencent":     ".v.qq.com",
 		"iqiyi":       ".iqiyi.com",
 		"tiktok":      ".tiktok.com",
+		// 西瓜/快手：自研解析联调待用户 Cookie（2026-12-23 P1 侦察结论），
+		// 凭据中心先收录——Cookie 一到即可按平台注入，不用改代码。
+		"xigua":    ".ixigua.com",
+		"kuaishou": ".kuaishou.com",
 		// 未收录平台返回空串：写 ".com" 会让 yt-dlp 把凭据发给全网 .com 站点
 		//（跨站泄漏）；空串让 writeCookieFile 不产文件、引擎按无凭据跑。
 		"unknown": "",

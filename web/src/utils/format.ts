@@ -129,6 +129,9 @@ export const PLATFORM_TONE: Record<string, string> = {
   netease: '#C62F2F',
   wechat: '#07C160',
   mgtv: '#FF5E00',
+  // 西瓜/快手暂用中性色：品牌色是外部客观事实，不凭印象编（避免用错色误导）
+  xigua: 'var(--text-3)',
+  kuaishou: 'var(--text-3)',
   direct: 'var(--text-3)',
   generic: 'var(--text-3)',
 }
@@ -160,6 +163,8 @@ export const PLATFORM_TEXT: Record<string, string> = {
   netease: '网易云音乐',
   wechat: '微信视频号',
   mgtv: '芒果TV',
+  xigua: '西瓜视频',
+  kuaishou: '快手',
   web: '通用网页',
   direct: '直链',
   batch: '批量',
