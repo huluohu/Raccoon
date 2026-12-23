@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -89,5 +91,95 @@ func TestScrapeOpenGraph(t *testing.T) {
 	}
 	if info.CoverURL != "https://finder.video.qq.com/thumb.jpg" {
 		t.Fatalf("封面解析错误: %q", info.CoverURL)
+	}
+}
+
+// ---- 诚实化改造（2026-12-23）：元宝桥接接口实测 404（不存在），----
+// ---- 错误分类必须如实：接口坏了说接口坏了，不得谎报「链接过期」。----
+
+// withYuanbaoEndpoint 测试期替换桥接端点（生产默认指向元宝线上地址）。
+func withYuanbaoEndpoint(t *testing.T, url string) {
+	t.Helper()
+	old := yuanbaoResolveURL
+	yuanbaoResolveURL = url
+	t.Cleanup(func() { yuanbaoResolveURL = old })
+}
+
+// 桥接端点 404（线上实测行为）：归 UPSTREAM_BROKEN，带状态码，不得误导用户。
+func TestResolveViaYuanbao_Upstream404(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	withYuanbaoEndpoint(t, srv.URL)
+
+	_, err := resolveViaYuanbao(context.Background(), "https://weixin.qq.com/sph/x", "session=1", "")
+	var ee *EngineError
+	if !errors.As(err, &ee) {
+		t.Fatalf("应返回 EngineError，实际 %T: %v", err, err)
+	}
+	if ee.Code != "UPSTREAM_BROKEN" {
+		t.Fatalf("code = %s，want UPSTREAM_BROKEN", ee.Code)
+	}
+	if !strings.Contains(ee.Message, "404") {
+		t.Errorf("报错应带 HTTP 状态码: %s", ee.Message)
+	}
+	if strings.Contains(ee.Message, "过期") || strings.Contains(ee.Message, "失效") {
+		t.Errorf("404 不得误报成链接过期/凭据失效: %s", ee.Message)
+	}
+}
+
+// 401 → 凭据失效，如实归 AUTH_REQUIRED。
+func TestResolveViaYuanbao_AuthRequired(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	withYuanbaoEndpoint(t, srv.URL)
+
+	_, err := resolveViaYuanbao(context.Background(), "https://weixin.qq.com/sph/x", "session=1", "")
+	var ee *EngineError
+	if !errors.As(err, &ee) || ee.Code != "AUTH_REQUIRED" {
+		t.Fatalf("401 应归 AUTH_REQUIRED，实际: %v", err)
+	}
+}
+
+// 正常应答 → 解析出直链与元信息。
+func TestResolveViaYuanbao_Success(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"title":"标题","author":"作者","cover_url":"c.jpg","video_url":"https://finder.video.qq.com/v.mp4","duration":30}}`))
+	}))
+	defer srv.Close()
+	withYuanbaoEndpoint(t, srv.URL)
+
+	info, err := resolveViaYuanbao(context.Background(), "https://weixin.qq.com/sph/x", "session=1", "")
+	if err != nil {
+		t.Fatalf("正常应答不应报错: %v", err)
+	}
+	if info.MediaURL != "https://finder.video.qq.com/v.mp4" || info.Title != "标题" || info.Uploader != "作者" {
+		t.Errorf("解析结果不符: %+v", info)
+	}
+}
+
+// Download 遇到桥接 404：如实上抛 UPSTREAM_BROKEN，不再谎报「链接已过期」。
+func TestWeChatEngine_DownloadUpstreamBroken(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	withYuanbaoEndpoint(t, srv.URL)
+
+	cookieFile := filepath.Join(t.TempDir(), "cookie.txt")
+	if err := os.WriteFile(cookieFile, []byte(".yuanbao.tencent.com\tTRUE\t/\tTRUE\t0\tsession\tabc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	eng := NewWeChatEngine(NewYTDLP("yt-dlp", "ffmpeg"))
+	_, err := eng.Download(context.Background(), "https://weixin.qq.com/sph/x", DownloadOpts{Cookies: cookieFile}, nil)
+	var ee *EngineError
+	if !errors.As(err, &ee) {
+		t.Fatalf("应返回 EngineError，实际 %v", err)
+	}
+	if ee.Code == "NOT_FOUND" {
+		t.Errorf("桥接 404 不得谎报 NOT_FOUND（链接过期）: %s", ee.Message)
+	}
+	if ee.Code != "UPSTREAM_BROKEN" {
+		t.Fatalf("code = %s，want UPSTREAM_BROKEN", ee.Code)
 	}
 }

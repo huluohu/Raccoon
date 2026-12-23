@@ -104,12 +104,17 @@ func (w *WeChatEngine) Resolve(ctx context.Context, rawURL string, opts ResolveO
 	}
 
 	if err != nil {
+		var ee *EngineError
+		if errors.As(err, &ee) {
+			return nil, ee // 桥接已分类的错误（凭据失效/接口不可用）如实上抛
+		}
 		return nil, classify(err, err.Error())
 	}
 
 	return nil, &EngineError{
-		Code:    "AUTH_REQUIRED",
-		Message: "需要腾讯元宝（yuanbao.tencent.com）Cookie 才能解析微信视频号，请到「平台账号」页添加凭据",
+		Code: "NOT_FOUND",
+		Message: "未能解析到视频号媒体流：可从微信客户端复制视频直链（finder.video.qq.com/…mp4）直接提交；" +
+			"桥接解析需腾讯元宝 Cookie，且当前桥接接口不可用（HTTP 404）",
 	}
 }
 
@@ -122,6 +127,10 @@ func (w *WeChatEngine) Download(ctx context.Context, rawURL string, opts Downloa
 	if !strings.Contains(rawURL, "finder.video.qq.com") && !strings.HasSuffix(strings.Split(rawURL, "?")[0], ".mp4") {
 		info, err := resolveViaYuanbao(ctx, rawURL, cookieStr, opts.HTTPProxy)
 		if err != nil || info == nil || info.MediaURL == "" {
+			var ee *EngineError
+			if errors.As(err, &ee) {
+				return nil, ee // 桥接已分类的错误（凭据失效/接口不可用）如实上抛，不谎报链接过期
+			}
 			if cookieStr == "" {
 				return nil, &EngineError{
 					Code:    "AUTH_REQUIRED",
@@ -130,7 +139,7 @@ func (w *WeChatEngine) Download(ctx context.Context, rawURL string, opts Downloa
 			}
 			return nil, &EngineError{
 				Code:    "NOT_FOUND",
-				Message: "未能解析到微信视频号媒体流地址，链接可能已过期或失效",
+				Message: "桥接应答正常但未取得媒体流地址，链接可能已过期或不被支持",
 			}
 		}
 		mediaURL = info.MediaURL
@@ -146,6 +155,16 @@ func (w *WeChatEngine) Download(ctx context.Context, rawURL string, opts Downloa
 
 	return nil, &EngineError{Code: "ENGINE_UNAVAILABLE", Message: "底层下载器不可用"}
 }
+
+// yuanbaoResolveURL 元宝桥接端点（测试可注入替换）。
+//
+// 诚实记录（2026-12-23 实测）：该端点返回 HTTP 404——它不是元宝的公开接口，
+// 最初实现是臆造的，「元宝桥接解析原画直链」自上线起从未真正走通。
+// 端点保留是等待找到真实会话接口后替换；在那之前，所有失败必须如实分类
+// （UPSTREAM_BROKEN / AUTH_REQUIRED），不得谎报成「链接过期」误导用户。
+// 当前真实可用的路径：用户从微信客户端复制 finder.video.qq.com 直链提交下载，
+// 以及分享链接的 OpenGraph 元信息预览。
+var yuanbaoResolveURL = "https://yuanbao.tencent.com/api/agent/wechat_video/resolve"
 
 // readCookieHeader 读临时 Netscape cookie 文件内容，转为一行 Cookie 头。
 func readCookieHeader(path string) string {
@@ -178,7 +197,7 @@ func readCookieHeader(path string) string {
 // resolveViaYuanbao 通过腾讯元宝会话桥接解析视频号媒体信息。
 func resolveViaYuanbao(ctx context.Context, targetURL, cookieStr, proxy string) (*WeChatVideoInfo, error) {
 	if cookieStr == "" {
-		return nil, errors.New("缺少元宝 Cookie 凭据")
+		return nil, &EngineError{Code: "AUTH_REQUIRED", Message: "需要腾讯元宝（yuanbao.tencent.com）Cookie 才能桥接解析微信视频号；也可从微信客户端复制视频直链（finder.video.qq.com/…mp4）直接提交"}
 	}
 
 	transport := &http.Transport{}
@@ -193,7 +212,7 @@ func resolveViaYuanbao(ctx context.Context, targetURL, cookieStr, proxy string) 
 	// 元宝分析微信链接的官方 Web 接口
 	reqBody := fmt.Sprintf(`{"url":%q,"type":"video"}`, targetURL)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		"https://yuanbao.tencent.com/api/agent/wechat_video/resolve", strings.NewReader(reqBody))
+		yuanbaoResolveURL, strings.NewReader(reqBody))
 	if err != nil {
 		return nil, err
 	}
@@ -210,6 +229,14 @@ func resolveViaYuanbao(ctx context.Context, targetURL, cookieStr, proxy string) 
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return nil, &EngineError{Code: "AUTH_REQUIRED", Message: "元宝凭据已失效或无权访问，请更新 Cookie"}
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		// 端点不存在（线上实测如此）：这是我们的桥接坏了，不是用户的链接坏了。
+		return nil, &EngineError{Code: "UPSTREAM_BROKEN", Message: fmt.Sprintf(
+			"元宝桥接接口不可用（HTTP %d）：视频号原画解析暂无法使用。可从微信客户端复制视频直链（finder.video.qq.com/…mp4）直接提交下载", resp.StatusCode)}
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, &EngineError{Code: "UPSTREAM_BROKEN", Message: fmt.Sprintf("元宝桥接接口异常（HTTP %d）", resp.StatusCode)}
 	}
 
 	body, err := io.ReadAll(resp.Body)
