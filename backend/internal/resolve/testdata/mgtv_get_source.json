@@ -1,0 +1,85 @@
+{
+  "data": {
+    "sourceTicket": "",
+    "bulletCommentMask": "/vod.do?pm=acZWgem7YtTr5iR5AiTYvpcqmO9M8RvYqrLeBAwNm2gcDvkviGS~9siWFMwsYEvM0rFYY2_HQGDEXPC6Zu~Su06barmJrT0uPIfSmHBGJ1t~t76pH8QCC2zlqHNPBgsQHtF1ZX0vE7ossuUOWF7_2mZ2~dFKvjbZLyJ5nIa9xOi2rvpuzffDXSEcrYugE8MlNvWcKfzEcvz~5EXkxzurucBHhqAolfv~y9hwi0EiEpwMC9sPL8c2q79B4S7l8UBKP0iOzrnJiYCiFDBUZaPkrSwBznHyQwWwQ5RAHxek2knDAtkvoq4EysUQ~AmWbi~n6F_CnRXcGTf8Gte1o7oa1fodAZsOac6ZufkBPOOAnAM4jE2QmUJFcfeG4y3vc98cphVZWQFbJicxt9oKWZF9ycHO3cjYAuRU1tLTy98J_qvxQkSwOWItXyjglKE8cpkbjgFm09xFhg0-&fid=B1A5E7AC3D2FB2221190DB02338114B4&gsid=7b203b843c0c42d59577ebf174fe1083",
+    "stream": [
+      {
+        "standardName": "480P",
+        "def": "1",
+        "videoFormat": "H264",
+        "audioTrack": 2,
+        "defLevel": 0,
+        "scale": "16:9",
+        "barName": "480P",
+        "filebitrate": "335",
+        "audioFormat": "AAC",
+        "url": "/atcl?pm2=lozwtnmtQyQiB9CC7Yxynbg2qke1LsJYT1WvKt4gHQa84DLYoVFiALPS3WyrrU1kqsiCLo9KVWJ2pWArmcR6yt_KGTRM69EhaM94_1kuvoJQX4s9xMpbCZrJBY97r0G_ltkdHlp4dQXhV0gVyml9AMR7F1fEGvV_RXpiNCI70m8GbSGA34WJZQ6qTmBvjCyLkn6qjruTp6g8HkSd8u2DuTUGxZ4QmTJAiZEzexXR03REcuALI3s4DK4e8by~o0iLomwmRocKSvRJ41XUi1aALKJ~jX_XAcVSJU3lRhF7~_H~mFqOjyXSaAfxJ3jUGe6GUSJCrB8io1VT4jizITDw7cX2~BR2xkK7uQj2G702FsnL4OZ6nzTSPcS1NystKvsR8Ii5wSDP~aD5~0HPPwIaIoYUPakipk3vUWoX7KMAiAZr1eT_RQW06pQ8sjnCikTWBnfn0zu_6RD~a2bEEfWf4X5ARi9KNllT_pcniJTlqKZSAFR04TStF8yLiogoi~JbBU5MQZVqGqqBbKvb9usoewa6d~x63sUg6VyiS2O6JfKv_stYC64wvgnlIyiJdbV7hEtnSR6~3H8gUlybUxYzKxE9nFP2UUTsBdazn19RXc4-&gsid=4b898cbc-4a4d-4b2f-ac06-894dc4da06af&pno=1030&arange=0",
+        "name": "480P",
+        "fileformat": "HLS-TS",
+        "vip": "0",
+        "fileStartTime": "1.48"
+      },
+      {
+        "standardName": "576P",
+        "def": "2",
+        "videoFormat": "H264",
+        "audioTrack": 2,
+        "defLevel": 0,
+        "scale": "16:9",
+        "barName": "576P",
+        "filebitrate": "483",
+        "audioFormat": "AAC",
+        "url": "/atcl?pm2=kv5JvWlOOy7Hjh7ZGEylmOBgclh56tDrDaKANdBAnfnnwcKYYnhsmaQyW012HHzdzU4~eoV7A10YBpBpC~Fdxy8gECRIBi33fmm~sGmz3LbqYNMzlsdFjawX1YD4ZFLv68FHpJ7H_mUHM2QQB8m6F5B52Bke4e2Kv6BgjH89PHmdZgYUZoSQQjxjaT0KHP9bFTmdHLtOA0hLjUtE3~K7ewxNiZ5r30b1YsV7vphzFGpept2h6sSHqenCH_3bO0FB_AyCVxfIezQbBoZ7AcCQngiimSvYDrKm3roYwrd3CRguQdONIzrOkC3YzvEABd_zbDLrVpaWpQ6ts2p2re16E14apUDeG1hN7WzFeoucwbPq87YSrYYouzuR~2D_2wWPgWPG~bmE46Z1_Q0G_35Sq0TfNiEyp5czIpWTdCPBbYgkJDXF621iHtw7WkS6Jml_j4lZTbcOsqVS5LlQa3zyaHSwdKlsbMqv5rbTRfOH2f1hO8V4PZuB3zO3ZVllBvhVw40X8UN_hStdJOmZQazfmj0cMlFO2JZIFp7wKZfH6GdEsMHzy7s8BhyDAXVZlDKYksQD~nHDDQm5CIMz53iyQa~67kEJRk0kRMq7AX1bwG4-&gsid=ad5adeeb-bd2d-45ee-b5ed-aab6f85c6980&pno=1030&arange=0",
+        "name": "576P",
+        "fileformat": "HLS-TS",
+        "vip": "0",
+        "fileStartTime": "1.48"
+      },
+      {
+        "standardName": "720P",
+        "def": "3",
+        "videoFormat": "H264",
+        "audioTrack": 2,
+        "defLevel": 0,
+        "scale": "16:9",
+        "barName": "720P",
+        "filebitrate": "812",
+        "audioFormat": "AAC",
+        "url": "/atcl?pm2=T1G5AumSiywrbEjWC95SLUB4uyeIoRcPy56zj8367I2RRHRNJoHpwAmVGJgBeJxXwDhnIoLsUl85qZCl0OC7sh8TfKBtUkmLy4YUSkGESXjooY0mQcP_mQ0JVnof2b1YC4DUkyjprFxxmvw7eTV3uakuZdPfNNtsSxQNEzE6ofZh~n2NxQxXc23ntCyOUCbOqg5~jfnnDetyYvZoTgQ04o~qkLtdH1XMYzBVU46yVtAFfZfu2msRkofFcKTmPQjR~wIjYN8PnE6mOCRokT_swQ1HFvqEJBV8jmEgLkbX8nnqjwzDBPXkp9dGfJ5gqPcrR8pXemzN5GY2ywfp1kONaZDxV~S1n52TY4qaAmQkIoxp7aRbOm1YjhpQTUnd~yu34AREpMvf2iBp80aM69mPc8oAv569V8W_dcreroRpU3aJzh_KiXikIfn5iCIOmoATJdPimG4qM3vgKf~zH_yF2_enqgjxODrTX_XsPJC~Dp~gTDxyWsYEpI0n6cpAhg9CsS5Mm2I8mOdD8RqIkS2JGDQ0VYMZob1FENuA_RYi1QZnceJDDJYYaytSO0DAL3ZRBDIEtobWR789rq3iEYNk1GREj3rmprL~U9AFwETVBwM-&gsid=1fb9cfda-cffd-42eb-b0d8-9ce9c6a3e426&pno=1030&arange=0",
+        "name": "720P",
+        "fileformat": "HLS-TS",
+        "vip": "0",
+        "fileStartTime": "1.48"
+      },
+      {
+        "standardName": "1080P SDR",
+        "def": "4",
+        "videoFormat": "H264",
+        "audioTrack": 2,
+        "defLevel": 0,
+        "scale": "16:9",
+        "barName": "1080P SDR",
+        "filebitrate": "1425",
+        "audioFormat": "AAC",
+        "url": "",
+        "name": "1080P SDR",
+        "fileformat": "HLS-TS",
+        "vip": "1",
+        "fileStartTime": "1.48"
+      }
+    ],
+    "stream_mpd": [],
+    "tk2": "-czMygjMwgTO3ETPsFmd",
+    "stream_domain": [
+      "https://disp-glb.titan.mgtv.com",
+      "https://disp-glb1.titan.mgtv.com",
+      "https://disp-glb2.titan.mgtv.com"
+    ],
+    "abrStream": [],
+    "abrConfig": {}
+  },
+  "code": 200,
+  "msg": "",
+  "seqid": "657409022e974a55bde58dea4f91b4f6",
+  "timestamp": 1798020185941
+}

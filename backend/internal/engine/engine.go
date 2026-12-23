@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/huluohu/raccoon/internal/resolve"
 )
 
 // Set 引擎集合。
@@ -18,6 +20,8 @@ type Set struct {
 	YTDLP      *YTDLP
 	GalleryDL  *GalleryDL
 	WeChat     *WeChatEngine // 微信视频号（腾讯元宝桥接）
+	Douyin     *DouyinEngine // 抖音（自研解析 internal/resolve）
+	MGTV       *MgtvEngine   // 芒果TV（自研解析，免费内容免登录）
 	FFmpegBin  string        // 可为空（降级）
 	FFprobeBin string        // 可为空（降级）；由 NewSet 自动探测，与 ffmpeg 同目录
 	ffmpegErr  error         // 缓存 ffmpeg 自检结果
@@ -39,6 +43,8 @@ func NewSet(ytdlpBin, ffmpegBin string) *Set {
 		YTDLP:      ytdlp,
 		GalleryDL:  NewGalleryDL(Lookup("gallery-dl")),
 		WeChat:     NewWeChatEngine(ytdlp),
+		Douyin:     NewDouyinEngine(ytdlp),
+		MGTV:       NewMgtvEngine(ytdlp),
 		FFmpegBin:  ffmpegBin,
 		FFprobeBin: ffprobeBin,
 	}
@@ -72,6 +78,19 @@ func (s *Set) CheckAll() error {
 func (s *Set) EngineFor(rawURL string) Engine {
 	if IsWeChatChannelsURL(rawURL) && s.WeChat != nil {
 		return s.WeChat
+	}
+	// 直链媒体必须先于域名判定：gallery-dl 对视频文件没有 extractor，
+	// i.redd.it/xxx.mp4 这类「图站域名 + 媒体直链」按域名路由必失败。
+	if IsDirectMediaURL(rawURL) {
+		return s.YTDLP
+	}
+	// 抖音视频页/短链：自研解析（分享页无需凭据）；其余抖音形态回退 yt-dlp。
+	if s.Douyin != nil && resolve.IsDouyinURL(rawURL) {
+		return s.Douyin
+	}
+	// 芒果TV 单集页：自研三步解析（免登录拿免费档 m3u8）；系列页回退 yt-dlp。
+	if s.MGTV != nil && resolve.IsMgtvURL(rawURL) {
+		return s.MGTV
 	}
 	if IsGalleryURL(rawURL) {
 		return s.GalleryDL
