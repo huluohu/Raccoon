@@ -128,6 +128,8 @@ export const PLATFORM_TONE: Record<string, string> = {
   pornhub: '#E7462F',
   netease: '#C62F2F',
   wechat: '#07C160',
+  mgtv: '#FF5E00',
+  direct: 'var(--text-3)',
   generic: 'var(--text-3)',
 }
 
@@ -138,6 +140,7 @@ export const PLATFORM_TONE_FG: Record<string, string> = {
   vimeo: '#08243A',
   bandcamp: '#0D1F26',
   twitter: '#08243A',
+  mgtv: '#FFFFFF',
   generic: '#FFFFFF',
 }
 
@@ -156,7 +159,9 @@ export const PLATFORM_TEXT: Record<string, string> = {
   pornhub: 'PornHub',
   netease: '网易云音乐',
   wechat: '微信视频号',
+  mgtv: '芒果TV',
   web: '通用网页',
+  direct: '直链',
   batch: '批量',
   telegram: 'Telegram',
 }
