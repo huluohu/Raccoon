@@ -47,6 +47,9 @@ func (d *DouyinEngine) Download(ctx context.Context, rawURL string, opts Downloa
 	}
 	optsClean := opts
 	optsClean.Cookies = "" // 抖音 CDN 不需要也不该收到任何站点凭据
+	// 直链的 generic title 是 302 目标 CDN URL（脏名会让 info.json/媒体文件写盘失败，
+	// 见 direct_name.go），改用我们解析出的干净标题 + 原生 ID。
+	optsClean.NameTmpl = directNameTmpl(res.Title, res.VideoID)
 	return d.ytdlp.Download(ctx, res.MediaURL, optsClean, onProgress)
 }
 

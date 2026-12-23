@@ -122,6 +122,7 @@ func (w *WeChatEngine) Resolve(ctx context.Context, rawURL string, opts ResolveO
 func (w *WeChatEngine) Download(ctx context.Context, rawURL string, opts DownloadOpts, onProgress func(Progress)) ([]DownloadedFile, error) {
 	cookieStr := readCookieHeader(opts.Cookies)
 	mediaURL := rawURL
+	title := "微信视频号内容" // 直链分支没有解析标题，命名用固定前缀+URL 指纹
 
 	// 若传入的是视频号分享链接，先解析出媒体直链
 	if !strings.Contains(rawURL, "finder.video.qq.com") && !strings.HasSuffix(strings.Split(rawURL, "?")[0], ".mp4") {
@@ -143,6 +144,7 @@ func (w *WeChatEngine) Download(ctx context.Context, rawURL string, opts Downloa
 			}
 		}
 		mediaURL = info.MediaURL
+		title = info.Title
 	}
 
 	// 媒体直链下载：交由 yt-dlp 或原生流下载（yt-dlp 原生支持任何 direct HTTP MP4 视频流）
@@ -150,6 +152,8 @@ func (w *WeChatEngine) Download(ctx context.Context, rawURL string, opts Downloa
 		// 清理 cookies 避免把元宝 cookie 错发给 finder CDN 域名
 		optsClean := opts
 		optsClean.Cookies = ""
+		// finder CDN 的 URL 当 generic title 同样是脏名（direct_name.go 教训），用干净标题命名
+		optsClean.NameTmpl = directNameTmpl(title, urlSlug(mediaURL))
 		return w.ytdlp.Download(ctx, mediaURL, optsClean, onProgress)
 	}
 

@@ -49,6 +49,8 @@ func (m *MgtvEngine) Download(ctx context.Context, rawURL string, opts DownloadO
 	optsClean.Cookies = "" // 下载走芒果自家 CDN，不携带任何站点凭据
 	// 媒体 CDN 校验 Referer 必须是站内页（实测不带会被 403/风控）。
 	optsClean.Referer = resolve.MgtvReferer
+	// m3u8 直链的 generic title 同样不可靠（CDN 文件名），用解析出的标题命名。
+	optsClean.NameTmpl = directNameTmpl(res.Title, res.VideoID)
 	return m.ytdlp.Download(ctx, res.MediaURL, optsClean, onProgress)
 }
 

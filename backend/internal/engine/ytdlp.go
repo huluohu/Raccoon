@@ -1163,7 +1163,7 @@ func platformOf(extractorKey, url string) string {
 	case hostMatches(host, "bilibili.com"), hostMatches(host, "b23.tv"),
 		hostMatches(host, "bilibili.tv"):
 		return "bilibili"
-	case hostMatches(host, "douyin.com"):
+	case hostMatches(host, "douyin.com"), hostMatches(host, "iesdouyin.com"):
 		return "douyin"
 	case hostMatches(host, "tiktok.com"):
 		return "tiktok"
