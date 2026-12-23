@@ -220,3 +220,41 @@ func write(t *testing.T, path, content string) {
 		t.Fatalf("写测试文件 %s: %v", path, err)
 	}
 }
+
+// 直链场景（抖音/芒果TV/视频号）：generic 的 .info.json 是 CDN 脏名派生数据，
+// 引擎侧会关掉 --write-info-json，NFO 完全走兜底——兜底字段必须足够干净丰富。
+func TestBuildEpisodeNFOFallbackRich(t *testing.T) {
+	raw := nil2nil()
+	_ = raw
+	b, err := buildEpisodeNFO(nil, NFOFallback{
+		ShowTitle:   "#杨超越  小小水手带你去远航❤️",
+		Studio:      "杨超越",
+		Thumb:       "https://p-sign.douyinpic.com/c.jpg",
+		Duration:    19,
+		Description: "一段介绍",
+		AiredAt:     1620905839,
+		VideoID:     "6961737553342991651",
+		Platform:    "douyin",
+	})
+	if err != nil {
+		t.Fatalf("buildEpisodeNFO: %v", err)
+	}
+	doc := parseNFO(t, b)
+	if doc.Title != "#杨超越  小小水手带你去远航❤️" {
+		t.Errorf("title = %q（不得吃 CDN 脏名）", doc.Title)
+	}
+	if doc.Plot != "一段介绍" {
+		t.Errorf("plot = %q", doc.Plot)
+	}
+	if doc.Aired != "2021-05-13" {
+		t.Errorf("aired = %q（AiredAt unix 秒 → 日期）", doc.Aired)
+	}
+	if doc.UniqueID.Type != "douyin" || doc.UniqueID.Value != "6961737553342991651" {
+		t.Errorf("uniqueid = %+v（type 用平台标识）", doc.UniqueID)
+	}
+	if doc.Runtime != 0 {
+		t.Errorf("runtime = %d（19 秒 → 0 分钟，不虚标）", doc.Runtime)
+	}
+}
+
+func nil2nil() []byte { return nil }

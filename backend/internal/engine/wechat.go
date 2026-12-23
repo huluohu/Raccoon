@@ -154,6 +154,7 @@ func (w *WeChatEngine) Download(ctx context.Context, rawURL string, opts Downloa
 		optsClean.Cookies = ""
 		// finder CDN 的 URL 当 generic title 同样是脏名（direct_name.go 教训），用干净标题命名
 		optsClean.NameTmpl = directNameTmpl(title, urlSlug(mediaURL))
+		optsClean.WriteInfoJSON = false
 		return w.ytdlp.Download(ctx, mediaURL, optsClean, onProgress)
 	}
 

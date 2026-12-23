@@ -97,6 +97,12 @@ type ResolveResult struct {
 	Platform   string
 	IsPlaylist bool
 	Formats    []FormatInfo
+	// Description / AiredAt / VideoID 自研解析层带回的干净元数据：
+	// 直链场景 generic 的 info.json 是 CDN 脏名派生数据（E2E 实测），
+	// 引擎会关 --write-info-json，NFO 兜底全靠这三个字段。
+	Description string
+	AiredAt     int64  // 发布时间 unix 秒（0=未知）
+	VideoID     string // 平台原生 ID
 	// PlaylistCount 播放列表/合集的总条目数（0 = 单个视频或未知）。
 	//
 	// 用途：预览只解析第一条（快），但下载阶段会拉整个列表——界面据此

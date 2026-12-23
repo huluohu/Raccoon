@@ -51,18 +51,23 @@ func (m *MgtvEngine) Download(ctx context.Context, rawURL string, opts DownloadO
 	optsClean.Referer = resolve.MgtvReferer
 	// m3u8 直链的 generic title 同样不可靠（CDN 文件名），用解析出的标题命名。
 	optsClean.NameTmpl = directNameTmpl(res.Title, res.VideoID)
+	// generic 的 info.json 是脏数据，不写——NFO 走 resolver 干净元数据兜底。
+	optsClean.WriteInfoJSON = false
 	return m.ytdlp.Download(ctx, res.MediaURL, optsClean, onProgress)
 }
 
 // mgtvToResolveResult 解析结果 → 引擎预览结果（免费档位 → Formats）。
 func mgtvToResolveResult(res *resolve.Resolution) *ResolveResult {
 	out := &ResolveResult{
-		Title:      res.Title,
-		Thumbnail:  res.Thumbnail,
-		Uploader:   res.Uploader,
-		Duration:   res.Duration,
-		Platform:   res.Platform,
-		IsPlaylist: false,
+		Title:       res.Title,
+		Thumbnail:   res.Thumbnail,
+		Uploader:    res.Uploader,
+		Duration:    res.Duration,
+		Platform:    res.Platform,
+		IsPlaylist:  false,
+		Description: res.Description,
+		AiredAt:     res.AiredAt,
+		VideoID:     res.VideoID,
 	}
 	for _, q := range res.Qualities {
 		out.Formats = append(out.Formats, FormatInfo{Quality: q, Note: "免费档"})

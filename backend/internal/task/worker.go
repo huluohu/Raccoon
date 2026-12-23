@@ -305,10 +305,14 @@ func (w *Worker) Run(ctx context.Context, t *store.Task) {
 	// 不再联网刮削；.info.json 同时是媒体库 AI 刮削的素材来源。
 	if w.mgr.cfg.GetBool("download.write_nfo") {
 		if n := WriteNFOFiles(files, NFOFallback{
-			ShowTitle: res.Title,
-			Studio:    res.Uploader,
-			Thumb:     res.Thumbnail,
-			Duration:  res.Duration,
+			ShowTitle:   res.Title,
+			Studio:      res.Uploader,
+			Thumb:       res.Thumbnail,
+			Duration:    res.Duration,
+			Description: res.Description,
+			AiredAt:     res.AiredAt,
+			VideoID:     res.VideoID,
+			Platform:    res.Platform,
 		}); n > 0 {
 			_ = w.mgr.st.AppendEvent(t.ID, "info", "nfo_written",
 				fmt.Sprintf("已生成 %d 个 NFO 元数据文件", n), "")

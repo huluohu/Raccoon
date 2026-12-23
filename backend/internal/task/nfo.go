@@ -24,11 +24,19 @@ import (
 )
 
 // NFOFallback info.json 缺失或字段不全时的兜底来源（任务标题/解析结果）。
+//
+// 直链场景（抖音/芒果TV/视频号）引擎会关掉 --write-info-json：generic 写的
+// json 里 title/id 是 302 目标 CDN URL 的派生脏值（E2E 实测 2026-12-23），
+// NFO 必须整体走本兜底——所以字段要带全 Description/AiredAt/VideoID。
 type NFOFallback struct {
-	ShowTitle string // 任务标题（无 info.json 时兼作 title）
-	Studio    string // UP主/频道
-	Thumb     string // 封面 URL
-	Duration  int64  // 秒
+	ShowTitle   string // 任务标题（无 info.json 时兼作 title）
+	Studio      string // UP主/频道
+	Thumb       string // 封面 URL
+	Duration    int64  // 秒
+	Description string // 简介（resolver 带回）
+	AiredAt     int64  // 发布时间 unix 秒
+	VideoID     string // 平台原生 ID（uniqueid 值）
+	Platform    string // 平台标识（uniqueid type，如 douyin/mgtv）
 }
 
 // nfoInfo 只取 info.json 里 NFO 用得到的字段（其余忽略）。
@@ -80,10 +88,13 @@ func buildEpisodeNFO(raw []byte, fb NFOFallback) ([]byte, error) {
 	nfo := nfoEpisodeXML{
 		Title:     firstStr(info.Title, fb.ShowTitle),
 		ShowTitle: firstStr(info.PlaylistTitle, info.Series),
-		Plot:      info.Description,
+		Plot:      firstStr(info.Description, fb.Description),
 		Studio:    firstStr(info.Uploader, info.Channel, fb.Studio),
 		Aired:     airedFrom(info.UploadDate),
 		Thumb:     firstStr(info.Thumbnail, fb.Thumb),
+	}
+	if nfo.Aired == "" && fb.AiredAt > 0 {
+		nfo.Aired = time.Unix(fb.AiredAt, 0).UTC().Format("2006-01-02")
 	}
 	dur := info.Duration
 	if dur == 0 {
@@ -99,14 +110,16 @@ func buildEpisodeNFO(raw []byte, fb NFOFallback) ([]byte, error) {
 	case info.PlaylistIndex > 0:
 		nfo.Season, nfo.Episode = 1, info.PlaylistIndex
 	}
-	if info.ID != "" {
-		// extractor_key 形如 "Youtube"/"BiliBili" → 小写做 uniqueid 类型；
-		// 拿不到 extractor 时用 "home"（Kodi 对非刮削内容的约定值）。
-		typ := strings.ToLower(info.ExtractorKey)
-		if typ == "" {
-			typ = "home"
+	// uniqueid：站点 extractor 的 ID 优先；直链兜底用 resolver 带回的平台 ID。
+	uid, uidType := info.ID, strings.ToLower(info.ExtractorKey)
+	if uid == "" && fb.VideoID != "" {
+		uid, uidType = fb.VideoID, fb.Platform
+	}
+	if uid != "" {
+		if uidType == "" {
+			uidType = "home" // Kodi 对非刮削内容的约定值
 		}
-		nfo.UniqueID = &nfoUniqueID{Type: typ, Default: "true", Value: info.ID}
+		nfo.UniqueID = &nfoUniqueID{Type: uidType, Default: "true", Value: uid}
 	}
 	body, err := xml.MarshalIndent(nfo, "", "  ")
 	if err != nil {

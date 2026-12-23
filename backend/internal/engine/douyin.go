@@ -50,18 +50,23 @@ func (d *DouyinEngine) Download(ctx context.Context, rawURL string, opts Downloa
 	// 直链的 generic title 是 302 目标 CDN URL（脏名会让 info.json/媒体文件写盘失败，
 	// 见 direct_name.go），改用我们解析出的干净标题 + 原生 ID。
 	optsClean.NameTmpl = directNameTmpl(res.Title, res.VideoID)
+	// generic 的 info.json 也是脏名派生数据，不写——NFO 走 resolver 干净元数据兜底。
+	optsClean.WriteInfoJSON = false
 	return d.ytdlp.Download(ctx, res.MediaURL, optsClean, onProgress)
 }
 
 // douyinToResolveResult 解析结果 → 引擎预览结果。
 func douyinToResolveResult(res *resolve.Resolution) *ResolveResult {
 	return &ResolveResult{
-		Title:      res.Title,
-		Thumbnail:  res.Thumbnail,
-		Uploader:   res.Uploader,
-		Duration:   res.Duration,
-		Platform:   res.Platform,
-		IsPlaylist: false,
+		Title:       res.Title,
+		Thumbnail:   res.Thumbnail,
+		Uploader:    res.Uploader,
+		Duration:    res.Duration,
+		Platform:    res.Platform,
+		IsPlaylist:  false,
+		Description: res.Description,
+		AiredAt:     res.AiredAt,
+		VideoID:     res.VideoID,
 		Formats: []FormatInfo{
 			{Quality: "best", Note: "无水印原画直链"},
 		},
