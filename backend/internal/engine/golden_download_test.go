@@ -129,3 +129,39 @@ func TestGolden_已存在文件的提示行(t *testing.T) {
 		t.Fatalf("应提取出路径（去掉 and merged 后缀），得到 %q", got)
 	}
 }
+
+// TestGolden_HLS分片进度折算 真机实测（2026-12-23 一次性容器，芒果TV m3u8）：
+// fragment 下载模式下 percent/downloaded_bytes/total_bytes/eta 全部输出 NA——
+// yt-dlp 对分片下载不提供总大小确定值（与「禁估算」哲学一致）。
+// 模板追加 fragment_index/fragment_count 后，分片计数是引擎真实输出，
+// 可据此折算真实百分比（x/404），不算估算。
+func TestGolden_HLS分片进度折算(t *testing.T) {
+	p, ok := parseProgress(progressPrefix + "NA|NA|NA|1454976.06|NA|38|404")
+	if !ok {
+		t.Fatal("HLS 8 字段进度行应能解析")
+	}
+	if p.Percent != 9.4 {
+		t.Errorf("Percent = %v，期望 9.4（38/404 折算）", p.Percent)
+	}
+	if p.SpeedBps != 1454976 {
+		t.Errorf("SpeedBps = %d", p.SpeedBps)
+	}
+	if p.Downloaded != 0 || p.Total != 0 {
+		t.Errorf("NA 字段应为零值：Downloaded=%d Total=%d（expected_size 保持 NULL 禁估算）", p.Downloaded, p.Total)
+	}
+
+	// 片间瞬态（fragment 字段 NA）：不得误算成 0%，保持未知口径
+	p2, ok := parseProgress(progressPrefix + "NA|NA|NA|NA|NA|NA|NA")
+	if !ok {
+		t.Fatal("7 字段行也应能解析")
+	}
+	if p2.Percent != -1 {
+		t.Errorf("无任何真实进度依据时 Percent 应保持 -1，得到 %v", p2.Percent)
+	}
+
+	// 旧 6 字段格式（普通单文件下载）必须继续兼容
+	p3, ok := parseProgress(progressPrefix + "5.2|100|2000|300|10")
+	if !ok || p3.Percent != 5.2 || p3.Total != 2000 {
+		t.Errorf("旧格式兼容破坏: ok=%v p3=%+v", ok, p3)
+	}
+}

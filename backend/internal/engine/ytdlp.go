@@ -449,7 +449,7 @@ func (y *YTDLP) Download(ctx context.Context, url string, opts DownloadOpts, onP
 		"--no-warnings",
 		"--no-playlist",
 		"--socket-timeout", "20",
-		"--progress-template", progressPrefix + "%(progress.percent)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.speed)s|%(progress.eta)s",
+		"--progress-template", progressPrefix + "%(progress.percent)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.speed)s|%(progress.eta)s|%(progress.fragment_index)s|%(progress.fragment_count)s",
 		"-o", opts.NameTmpl,
 	}
 	args = append(args, y.impersonateArgs()...)
@@ -750,9 +750,14 @@ func parseItemOf(line string) (index, total int, ok bool) {
 }
 
 // parseProgress 解析 PROGRESS 行；percent 实测可能为 NA → 自算。
+//
+// 模板字段（2026-12-23 扩）：percent|downloaded|total|speed|eta|fragment_index|fragment_count。
+// HLS 分片模式（真机实测）percent/downloaded/total/eta 全 NA，只有分片计数是
+// 真实输出——fragment_index/fragment_count 折算百分比（x/404，非估算）；
+// downloaded/total 为 NA 时保持零值，expected_size 维持 NULL（禁估算）。
 func parseProgress(line string) (Progress, bool) {
 	parts := strings.Split(strings.TrimSpace(line), "|")
-	if len(parts) != 6 {
+	if len(parts) < 6 || len(parts) > 8 {
 		return Progress{}, false
 	}
 	p := Progress{Percent: -1}
@@ -764,6 +769,11 @@ func parseProgress(line string) (Progress, bool) {
 		p.Percent = pct
 	} else if p.Total > 0 && p.Downloaded > 0 {
 		p.Percent = math.Round(float64(p.Downloaded)/float64(p.Total)*1000) / 10
+	}
+	if len(parts) >= 8 && p.Percent < 0 {
+		if fragIdx, fragCount := atoiOr0(parts[6]), atoiOr0(parts[7]); fragIdx > 0 && fragCount > 0 {
+			p.Percent = math.Round(float64(fragIdx)/float64(fragCount)*1000) / 10
+		}
 	}
 	return p, true
 }
