@@ -37,6 +37,22 @@ func TestLiveMgtv(t *testing.T) {
 	}
 }
 
+func TestLiveWeChatChannels(t *testing.T) {
+	// 真实分享链接（2026-12-23 用户提供）
+	res, err := ResolveWeChatChannels(context.Background(),
+		"https://weixin.qq.com/sph/AjVwphyfDH", nil)
+	if err != nil {
+		t.Fatalf("线上解析失败: %v", err)
+	}
+	t.Logf("VideoID=%s Title=%q Uploader=%q AiredAt=%d", res.VideoID, res.Title, res.Uploader, res.AiredAt)
+	if res.Title == "" || res.Uploader == "" {
+		t.Fatal("分享链接元数据不完整")
+	}
+	if res.MediaURL != "" {
+		t.Fatal("Web 面无流接口，不应产出 MediaURL（诚实边界）")
+	}
+}
+
 func TestLiveQQVideo(t *testing.T) {
 	res, err := ResolveQQVideo(context.Background(),
 		"https://v.qq.com/x/cover/mzc002000tqsinr/w41030yqiqq.html", nil)

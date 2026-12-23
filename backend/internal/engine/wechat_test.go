@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/huluohu/raccoon/internal/resolve"
 )
 
 func TestIsWeChatChannelsURL(t *testing.T) {
@@ -56,8 +58,9 @@ func TestWeChatEngine_ResolveDirectFinderLink(t *testing.T) {
 
 func TestWeChatEngine_ResolveRequiresCookie(t *testing.T) {
 	eng := NewWeChatEngine(nil)
-	// 无 cookie 且非直链
-	_, err := eng.Resolve(context.Background(), "https://weixin.qq.com/sph/AbCdEf", ResolveOpts{})
+	// 无 cookie 的非分享、非直链视频号链接（主页形态）走旧桥接路径：
+	// 无凭据先短路 AUTH_REQUIRED（不发起网络请求）
+	_, err := eng.Resolve(context.Background(), "https://channels.weixin.qq.com/profile/AbCdEf", ResolveOpts{})
 	if err == nil {
 		t.Fatal("无元宝 Cookie 解析视频号应返回 AUTH_REQUIRED 错误")
 	}
@@ -67,6 +70,43 @@ func TestWeChatEngine_ResolveRequiresCookie(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "元宝") {
 		t.Fatalf("错误提示中应包含腾讯元宝引导，实际: %v", err)
+	}
+}
+
+// 分享链接走 finder-preview 真实元数据：字段映射锁定（网络层在 resolve 包测）。
+func TestWeChatEngine_ResolveShareLinkMetadata(t *testing.T) {
+	out := wechatShareToResolveResult(&resolve.Resolution{
+		Platform:  "wechat",
+		VideoID:   "AjVwphyfDH",
+		Title:     "韩立又打猴子了 都在演戏，你那么认真干嘛。",
+		Uploader:  "雾里小妖怪",
+		Thumbnail: "https://finder.video.qq.com/251/20304/stodownload?encfilekey=cover",
+		AiredAt:   1797960052,
+	})
+	if out.Platform != "wechat" || out.Title == "" || out.Uploader != "雾里小妖怪" {
+		t.Fatalf("字段映射错: %+v", out)
+	}
+	if out.AiredAt != 1797960052 || out.VideoID != "AjVwphyfDH" {
+		t.Errorf("AiredAt/VideoID 映射错: %+v", out)
+	}
+	if len(out.Formats) != 1 || !strings.Contains(out.Formats[0].Note, "视频直链") {
+		t.Fatalf("Formats 应如实标注需直链下载: %+v", out.Formats)
+	}
+}
+
+// 分享链接 Download：Web 面无流（2026-12-23 实测），如实指引直链，不对死桥接空转。
+func TestWeChatEngine_DownloadShareLinkHonest(t *testing.T) {
+	eng := NewWeChatEngine(NewYTDLP("yt-dlp", "ffmpeg"))
+	_, err := eng.Download(context.Background(), "https://weixin.qq.com/sph/AbCdEf", DownloadOpts{}, nil)
+	var ee *EngineError
+	if !errors.As(err, &ee) {
+		t.Fatalf("应返回 EngineError，实际 %v", err)
+	}
+	if ee.Code != "NOT_SUPPORTED" {
+		t.Fatalf("code = %s，want NOT_SUPPORTED", ee.Code)
+	}
+	if !strings.Contains(ee.Message, "finder.video.qq.com") {
+		t.Errorf("错误应指引直链提交路径: %s", ee.Message)
 	}
 }
 
@@ -160,6 +200,7 @@ func TestResolveViaYuanbao_Success(t *testing.T) {
 }
 
 // Download 遇到桥接 404：如实上抛 UPSTREAM_BROKEN，不再谎报「链接已过期」。
+// （分享链接已在上游短路为 NOT_SUPPORTED 指引；此路径只剩非分享的 channels 形态。）
 func TestWeChatEngine_DownloadUpstreamBroken(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
@@ -171,7 +212,7 @@ func TestWeChatEngine_DownloadUpstreamBroken(t *testing.T) {
 	}
 
 	eng := NewWeChatEngine(NewYTDLP("yt-dlp", "ffmpeg"))
-	_, err := eng.Download(context.Background(), "https://weixin.qq.com/sph/x", DownloadOpts{Cookies: cookieFile}, nil)
+	_, err := eng.Download(context.Background(), "https://channels.weixin.qq.com/profile/x", DownloadOpts{Cookies: cookieFile}, nil)
 	var ee *EngineError
 	if !errors.As(err, &ee) {
 		t.Fatalf("应返回 EngineError，实际 %v", err)

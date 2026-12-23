@@ -1,12 +1,15 @@
 package engine
 
-// wechat.go：微信视频号解析与下载支持（基于腾讯元宝 Cookie 桥接机制）。
+// wechat.go：微信视频号解析与下载支持。
 //
-// 为什么需要元宝桥接：
-// 微信视频号（weixin.qq.com/sph/… 与 channels.weixin.qq.com）使用私有加密协议，
-// 无公开网页下载 API，客户端逆向存在高风险封号问题。
-// 腾讯元宝（yuanbao.tencent.com）作为官方 AI 助手，官方打通了视频号卡片解析能力：
-// 登录元宝后（微信扫码），利用其 Cookie 即可解析出无水印 1080P/原画视频 CDN 直链。
+// 能力边界（2026-12-23 逐层实测）：
+//   - 分享链接（weixin.qq.com/sph/…）：finder-preview Web 面只提供元数据
+//     （generalToken 空串免登录），不提供视频流——见 resolve/wechat_channels.go。
+//   - 视频流的唯一真实来源：微信客户端播放时产生的 finder.video.qq.com 直链，
+//     用户复制后直接提交下载（引擎直链路径）。
+//   - 历史的「元宝桥接」接口（yuanbao.tencent.com/api/agent/wechat_video/resolve）
+//     实测 404 从未工作过（臆造），保留代码只为 Cookie 配置用户的如实报错，
+//     不得再宣传为可用通道。
 
 import (
 	"context"
@@ -20,6 +23,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/huluohu/raccoon/internal/resolve"
 )
 
 // WeChatEngine 微信视频号引擎。
@@ -71,6 +76,17 @@ func (w *WeChatEngine) Resolve(ctx context.Context, rawURL string, opts ResolveO
 		}, nil
 	}
 
+	// 1.5 分享链接（weixin.qq.com/sph/…）：走 finder-preview 真实元数据接口
+	//（2026-12-23 实测：generalToken 空串免登录可拿标题/作者/封面/日期；
+	// Web 面不提供视频流，下载仍需客户端直链——Formats 如实标注）。
+	if resolve.IsWeChatShareURL(rawURL) {
+		res, err := resolve.ResolveWeChatChannels(ctx, rawURL, proxyClient(opts.Proxy))
+		if err != nil {
+			return nil, resolveEngineErr(err, "视频号")
+		}
+		return wechatShareToResolveResult(res), nil
+	}
+
 	cookieStr := readCookieHeader(opts.Cookies)
 
 	// 2. 尝试从元宝桥接接口解析
@@ -118,6 +134,22 @@ func (w *WeChatEngine) Resolve(ctx context.Context, rawURL string, opts ResolveO
 	}
 }
 
+// wechatShareToResolveResult 分享链接元数据 → 引擎预览结果（如实标注无流）。
+func wechatShareToResolveResult(res *resolve.Resolution) *ResolveResult {
+	return &ResolveResult{
+		Title:      res.Title,
+		Thumbnail:  res.Thumbnail,
+		Uploader:   res.Uploader,
+		AiredAt:    res.AiredAt,
+		VideoID:    res.VideoID,
+		Platform:   "wechat",
+		IsPlaylist: false,
+		Formats: []FormatInfo{
+			{Quality: "best", Note: "元数据预览；下载需从微信客户端复制视频直链提交"},
+		},
+	}
+}
+
 // Download 下载微信视频号内容。
 func (w *WeChatEngine) Download(ctx context.Context, rawURL string, opts DownloadOpts, onProgress func(Progress)) ([]DownloadedFile, error) {
 	cookieStr := readCookieHeader(opts.Cookies)
@@ -126,6 +158,15 @@ func (w *WeChatEngine) Download(ctx context.Context, rawURL string, opts Downloa
 
 	// 若传入的是视频号分享链接，先解析出媒体直链
 	if !strings.Contains(rawURL, "finder.video.qq.com") && !strings.HasSuffix(strings.Split(rawURL, "?")[0], ".mp4") {
+		// 分享链接：Web 面不提供视频流（2026-12-23 实测结论），如实指引直链路径，
+		// 不再对着已证实 404 的元宝桥接空转。
+		if resolve.IsWeChatShareURL(rawURL) {
+			return nil, &EngineError{
+				Code: "NOT_SUPPORTED",
+				Message: "微信不对 Web 端提供视频号视频流，分享链接仅能预览元数据（标题/作者/封面）；" +
+					"请从微信客户端复制视频直链（finder.video.qq.com/…mp4）后重新提交下载",
+			}
+		}
 		info, err := resolveViaYuanbao(ctx, rawURL, cookieStr, opts.HTTPProxy)
 		if err != nil || info == nil || info.MediaURL == "" {
 			var ee *EngineError
