@@ -19,7 +19,7 @@ import (
 type Set struct {
 	YTDLP      *YTDLP
 	GalleryDL  *GalleryDL
-	WeChat     *WeChatEngine  // 微信视频号（腾讯元宝桥接）
+	WeChat     *WeChatEngine  // 微信视频号（分享链接元数据 + finder 直链下载）
 	Douyin     *DouyinEngine  // 抖音（自研解析 internal/resolve）
 	MGTV       *MgtvEngine    // 芒果TV（自研解析，免费内容免登录）
 	Tencent    *TencentEngine // 腾讯视频（自研解析，免费内容免登录）
