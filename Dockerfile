@@ -42,7 +42,7 @@ FROM debian:bookworm-slim
 # 引擎各装各的层：以前 apt + ffmpeg + 三个 pip 挤在同一个 RUN 里，
 # 升级任何一个引擎都会让整层失效 → 每次发版都重下几百 MB。
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl tzdata python3 python3-pip tar xz-utils gosu \
+      ca-certificates curl tzdata python3 python3-pip tar xz-utils gosu amule-utils \
     && rm -rf /var/lib/apt/lists/*
 
 # 静态 ffmpeg：按目标架构选包（amd64→linux64 / arm64→linuxarm64）

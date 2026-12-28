@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/huluohu/raccoon/internal/amule"
 	"github.com/huluohu/raccoon/internal/httpx"
 	"github.com/huluohu/raccoon/internal/n115"
 	"github.com/huluohu/raccoon/internal/qb"
@@ -35,8 +36,11 @@ func (s *Server) setupIntegrations() {
 	// ---- 115 ----
 	n115Client := s.buildN115Client()
 
-	// 外部通道执行器：磁力/115 任务走这里，不进下载引擎。
-	s.tasks.SetExternalExecutor(task.NewExternalExecutor(s.tasks, NewQBAdapter(qbClient), NewN115Adapter(n115Client)))
+	// 外部通道执行器：磁力/115/ed2k 任务走这里，不进下载引擎。
+	amuleClient := s.buildAmuleClient()
+	executor := task.NewExternalExecutor(s.tasks, NewQBAdapter(qbClient), NewN115Adapter(n115Client))
+	executor.SetAmuleChannel(NewAmuleAdapter(amuleClient), s.cfg.GetString("amule.incoming_path"))
+	s.tasks.SetExternalExecutor(executor)
 
 	// ---- Telegram Bot ----
 	if s.tgEnabled() {
@@ -46,6 +50,7 @@ func (s *Server) setupIntegrations() {
 	// 路由
 	s.router.GET("/api/v1/integrations/status", s.requireAuth(s.handleIntegrationStatus))
 	s.router.POST("/api/v1/integrations/qb/test", s.requireAuth(s.csrfForSession(s.handleQBTest)))
+	s.router.POST("/api/v1/integrations/amule/test", s.requireAuth(s.csrfForSession(s.handleAmuleTest)))
 	s.router.POST("/api/v1/integrations/n115/test", s.requireAuth(s.csrfForSession(s.handleN115Test)))
 	s.router.GET("/api/v1/integrations/telegram/status", s.requireAuth(s.handleTGStatus))
 
@@ -70,6 +75,42 @@ func (s *Server) buildQBClient() *qb.Client {
 		Timeout:   15 * time.Second,
 		UserAgent: "Raccoon/1.0",
 	})
+}
+
+// buildAmuleClient 按配置构造 aMule EC 客户端；未配置 host/密码返回 nil（ed2k 任务如实失败）。
+func (s *Server) buildAmuleClient() *amule.Client {
+	host := strings.TrimSpace(s.cfg.GetString("amule.host"))
+	pass := s.cfg.GetString("amule.password")
+	if host == "" || pass == "" {
+		return nil
+	}
+	return amule.New(amule.Config{
+		Host:     host,
+		Port:     s.cfg.GetString("amule.port"),
+		Password: pass,
+		Timeout:  15 * time.Second,
+	})
+}
+
+// handleAmuleTest 测试 aMule EC 连接（amulecmd status）。
+func (s *Server) handleAmuleTest(w http.ResponseWriter, r *http.Request) error {
+	c := s.buildAmuleClient()
+	if c == nil {
+		return httpx.Validation("未配置 aMule 连接（需在设置页填写 EC 地址与密码）")
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	if err := c.Available(ctx); err != nil {
+		return httpx.Conflict("aMule 连接失败: " + err.Error())
+	}
+	st, _ := c.Status(ctx)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"connected": st != nil && st.Connected,
+		"server":    st.Server,
+		"low_id":    st.LowID,
+	})
+	return nil
 }
 
 // buildN115Client 按配置构造 115 客户端；未配置 token 返回 nil。
@@ -330,6 +371,7 @@ func (s *Server) rememberTGChat(taskID string, chatID int64) {
 func (s *Server) handleIntegrationStatus(w http.ResponseWriter, r *http.Request) error {
 	out := map[string]any{
 		"qb":       map[string]any{"configured": s.cfg.GetString("qb.url") != ""},
+		"amule":    map[string]any{"configured": s.cfg.GetString("amule.host") != "" && s.cfg.GetString("amule.password") != ""},
 		"n115":     map[string]any{"configured": s.cfg.GetString("n115.access_token") != ""},
 		"telegram": map[string]any{"configured": s.tgEnabled()},
 		"wechat":   map[string]any{"configured": strings.TrimSpace(s.cfg.GetString("wechat.token")) != ""},

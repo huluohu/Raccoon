@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -336,5 +337,121 @@ func TestRunQB_不影响其他任务(t *testing.T) {
 	}
 	if byPlatform["qb"] != 0 {
 		t.Errorf("失败的 qB 任务不应占并发，实际 %d", byPlatform["qb"])
+	}
+}
+
+// fakeAmule 可控假 aMule 客户端（记录调用序列，返回脚本化队列）。
+type fakeAmule struct {
+	addErr    error
+	dlErr     error
+	downloads []AmuleDownload
+	addCalls  int
+}
+
+func (f *fakeAmule) Add(ctx context.Context, link string) error {
+	f.addCalls++
+	return f.addErr
+}
+
+func (f *fakeAmule) Downloads(ctx context.Context) ([]AmuleDownload, error) {
+	if f.dlErr != nil {
+		return nil, f.dlErr
+	}
+	return f.downloads, nil
+}
+
+// TestExternalExecutor_Supports_Amule ed2k 任务由外部执行器处理。
+func TestExternalExecutor_Supports_Amule(t *testing.T) {
+	e := NewExternalExecutor(nil, nil, nil)
+	if !e.Supports(KindAmule) {
+		t.Error("amule 应由外部执行器处理")
+	}
+}
+
+// TestRunAmule_未配置失败 ed2k 任务在未装配 aMule 时如实失败。
+func TestRunAmule_未配置失败(t *testing.T) {
+	m := newExtTestManager(t)
+	tk := newExtTask(t, m, KindAmule, "ed2k://|file|a.bin|1024|0000000000000000000000000000abcd|/")
+	e := fastExec(m, nil, nil)
+	e.Run(context.Background(), tk)
+
+	cur, err := m.st.GetTask(tk.ID)
+	if err != nil {
+		t.Fatalf("查任务: %v", err)
+	}
+	if cur.Status != "failed" {
+		t.Fatalf("应 failed，实得 %s", cur.Status)
+	}
+	if cur.ErrorCode == "" || !strings.Contains(cur.ErrorCode, "AMULE_UNAVAILABLE") {
+		t.Fatalf("错误应含 AMULE_UNAVAILABLE: %q", cur.ErrorCode)
+	}
+}
+
+// TestRunAmule_完整生命周期 parsing→downloading→post→done + 产物登记 Incoming 路径。
+func TestRunAmule_完整生命周期(t *testing.T) {
+	m := newExtTestManager(t)
+	tk := newExtTask(t, m, KindAmule, "ed2k://|file|老资源镜像.iso|1048576|1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d|/")
+	am := &fakeAmule{downloads: []AmuleDownload{{
+		Hash: "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d", Name: "老资源镜像.iso",
+		Percent: 100, Done: 1048576, Size: 1048576, Status: "Complete",
+	}}}
+	e := fastExec(m, nil, nil)
+	e.SetAmuleChannel(am, "/data/amule-incoming")
+	e.Run(context.Background(), tk)
+
+	cur, err := m.st.GetTask(tk.ID)
+	if err != nil {
+		t.Fatalf("查任务: %v", err)
+	}
+	if cur.Status != "done" {
+		t.Fatalf("应 done，实得 %s（err=%q）", cur.Status, cur.ErrorMessage)
+	}
+	files, err := m.st.TaskFiles(tk.ID)
+	if err != nil {
+		t.Fatalf("查产物: %v", err)
+	}
+	if len(files) != 1 || files[0].Path != "/data/amule-incoming/老资源镜像.iso" {
+		t.Fatalf("产物应登记 Incoming 路径: %+v", files)
+	}
+}
+
+// TestRunAmule_提交被拒 aMule 拒绝链接时任务失败并如实带原因。
+func TestRunAmule_提交被拒(t *testing.T) {
+	m := newExtTestManager(t)
+	tk := newExtTask(t, m, KindAmule, "ed2k://|file|bad.bin|1|0000000000000000000000000000abcd|/")
+	am := &fakeAmule{addErr: errors.New("aMule 拒绝链接: Wrong link format")}
+	e := fastExec(m, nil, nil)
+	e.SetAmuleChannel(am, "")
+	e.Run(context.Background(), tk)
+
+	cur, err := m.st.GetTask(tk.ID)
+	if err != nil {
+		t.Fatalf("查任务: %v", err)
+	}
+	if cur.Status != "failed" || !strings.Contains(cur.ErrorCode, "AMULE_SUBMIT_FAILED") {
+		t.Fatalf("应 AMULE_SUBMIT_FAILED 失败: %s / %q", cur.Status, cur.ErrorCode)
+	}
+}
+
+// TestSubmitRouting_Ed2k ed2k 链接固定路由到 aMule 通道（独立于磁力存储策略）。
+func TestSubmitRouting_Ed2k(t *testing.T) {
+	m := newExtTestManager(t)
+	items := []SubmitItem{{URL: "ed2k://|file|x.bin|1|1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d|/"}}
+	results, err := m.Submit(items, "web", "")
+	if err != nil {
+		t.Fatalf("提交失败: %v", err)
+	}
+	if len(results) != 1 {
+		t.Fatalf("提交结果数错: %d", len(results))
+	}
+	cur := results[0].Task
+	if err != nil {
+		t.Fatalf("查任务: %v", err)
+	}
+	if cur.Kind != KindAmule {
+		t.Fatalf("ed2k 链接应路由到 amule，实得 kind=%s", cur.Kind)
+	}
+	if cur.Platform != "amule" {
+		t.Fatalf("platform 应为 amule，实得 %q", cur.Platform)
 	}
 }

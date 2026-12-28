@@ -35,6 +35,11 @@ func mgtvFixtureServe(t *testing.T) map[string]string {
 		return raw
 	}
 	mux := http.NewServeMux()
+	// getSource fixture 里的 stream_domain 是真实 CDN 主机——resolver 会直接拿它拼
+	// /atcl 请求，替身站拦不住（2026-12-28 发现：pm2 签名过期后该测试打真网吃
+	// "auth failed"，12-23 起一直在悄悄依赖签名有效期）。此处把 stream_domain
+	// 重写到替身站，让 /atcl 请求落回 fixture，测试彻底离线。
+	var srvURL string
 	mux.HandleFunc("/player/video", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("video_id") != "15588271" {
 			_, _ = w.Write([]byte(`{"code":200,"data":{"info":{}}}`)) // 未知 vid：空 info
@@ -43,12 +48,15 @@ func mgtvFixtureServe(t *testing.T) map[string]string {
 		_, _ = w.Write(load("mgtv_player_video.json"))
 	})
 	mux.HandleFunc("/player/getSource", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(load("mgtv_get_source.json"))
+		body := strings.ReplaceAll(string(load("mgtv_get_source.json")),
+			"https://disp-glb.titan.mgtv.com", srvURL)
+		_, _ = w.Write([]byte(body))
 	})
 	mux.HandleFunc("/atcl", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(load("mgtv_atcl.json"))
 	})
 	srv := httptest.NewServer(mux)
+	srvURL = srv.URL
 	t.Cleanup(srv.Close)
 
 	return map[string]string{

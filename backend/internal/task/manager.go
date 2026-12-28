@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/huluohu/raccoon/internal/amule"
 	"github.com/huluohu/raccoon/internal/config"
 	"github.com/huluohu/raccoon/internal/engine"
 	"github.com/huluohu/raccoon/internal/logx"
@@ -509,12 +510,17 @@ func (m *Manager) Submit(items []SubmitItem, source, sourceRef string) ([]Submit
 			// 磁力/种子的提交类型按存储策略路由（docs/01 §3.4 / docs/15 §3.7）：
 			// n115_first → 先试 115 离线；local/qb_fallback → 直接 qB。
 			kind = SubmitKindFor(m.cfg.GetString("storage.strategy"))
+		} else if amule.IsEd2kLink(norm) {
+			// ed2k 链接固定走 aMule 外部通道（未配置时任务如实失败，见 runAmule）
+			kind = KindAmule
 		}
 		platform := engine.PlatformGuess(norm)
 		if kind == KindQB {
 			platform = "qb"
 		} else if kind == KindN115 {
 			platform = "115"
+		} else if kind == KindAmule {
+			platform = "amule"
 		}
 		quality := it.Quality
 		if quality == "" {

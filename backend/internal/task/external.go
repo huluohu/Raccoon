@@ -1,5 +1,9 @@
 package task
 
+import (
+	"github.com/huluohu/raccoon/internal/amule"
+)
+
 // external.go：外部存储/下载通道的任务执行器（docs/08 W4.6/W4.7）。
 //
 // 为什么与下载任务分通道：
@@ -88,12 +92,32 @@ type N115File struct {
 	IsDir  bool
 }
 
-// ExternalExecutor 执行 qB / 115 类任务。
+// AmuleClient 是 aMule EC 客户端的能力接口（internal/amule 的封装）。
+type AmuleClient interface {
+	// Add 提交 ed2k 链接。
+	Add(ctx context.Context, link string) error
+	// Downloads 下载队列快照（查询失败返回 error）。
+	Downloads(ctx context.Context) ([]AmuleDownload, error)
+}
+
+// AmuleDownload aMule 下载队列条目快照。
+type AmuleDownload struct {
+	Hash    string
+	Name    string
+	Percent float64
+	Done    int64
+	Size    int64
+	Status  string
+}
+
+// ExternalExecutor 执行 qB / 115 / aMule 类任务。
 type ExternalExecutor struct {
-	mgr   *Manager
-	qb    QBClient
-	n115  N115Client
-	pollI time.Duration // 轮询间隔
+	mgr           *Manager
+	qb            QBClient
+	n115          N115Client
+	amule         AmuleClient
+	amuleIncoming string // aMule Incoming 在浣熊侧的可见路径（完成产物取回）
+	pollI         time.Duration
 }
 
 // NewExternalExecutor 构造。
@@ -101,9 +125,15 @@ func NewExternalExecutor(mgr *Manager, qb QBClient, n115 N115Client) *ExternalEx
 	return &ExternalExecutor{mgr: mgr, qb: qb, n115: n115, pollI: 5 * time.Second}
 }
 
+// SetAmuleChannel 装配 aMule 通道（可选；未装配时 ed2k 任务如实失败）。
+func (e *ExternalExecutor) SetAmuleChannel(c AmuleClient, incomingPath string) {
+	e.amule = c
+	e.amuleIncoming = incomingPath
+}
+
 // Supports 判断该任务类型是否由本执行器处理。
 func (e *ExternalExecutor) Supports(kind string) bool {
-	return kind == KindQB || kind == KindN115
+	return kind == KindQB || kind == KindN115 || kind == KindAmule
 }
 
 // Run 执行外部任务全生命周期。入口状态为 parsing。
@@ -113,6 +143,8 @@ func (e *ExternalExecutor) Run(ctx context.Context, t *store.Task) {
 		e.runQB(ctx, t)
 	case KindN115:
 		e.runN115(ctx, t)
+	case KindAmule:
+		e.runAmule(ctx, t)
 	}
 }
 
@@ -316,6 +348,99 @@ func (e *ExternalExecutor) pollN115(ctx context.Context, t *store.Task, ref stri
 				total += f.Size
 			}
 			e.finish(t, t.SavePath, firstNonEmptyStr(cur.Name, t.Title), total)
+			return
+		}
+	}
+}
+
+// runAmule ed2k 任务：提交 aMule → 轮询 → 完成取回 Incoming 产物。
+// 与 qB 同构（docs/01 §5.8）：aMule 不可用时仅该任务失败，其他功能不受影响。
+// 与 qB 同构（docs/01 §5.8）：aMule 不可用时仅该任务失败，其他功能不受影响。
+func (e *ExternalExecutor) runAmule(ctx context.Context, t *store.Task) {
+	if e.amule == nil {
+		e.failWithRoute(t, "AMULE_UNAVAILABLE",
+			"未配置 aMule 连接（设置里填 EC 地址/端口/密码），ed2k 任务无法执行",
+			fixHintGotoSettings(), "aMule 不可用")
+		return
+	}
+	hash := amule.Ed2kHash(t.URL)
+	if err := e.amule.Add(ctx, t.URL); err != nil {
+		e.failWithRoute(t, "AMULE_SUBMIT_FAILED", err.Error(), fixHintGotoSettings(), "aMule 提交失败")
+		return
+	}
+	_ = e.mgr.st.AppendEvent(t.ID, "info", "amule_submitted", "已提交到 aMule", fmt.Sprintf(`{"hash":%q}`, hash))
+	_ = e.mgr.st.UpdateTaskFields(t.ID, map[string]any{
+		"title":  t.Title,
+		"engine": "amule",
+	}, "parsing")
+	if err := e.transition(t.ID, "parsing", "downloading"); err != nil {
+		return
+	}
+	e.pollAmule(ctx, t, hash)
+}
+
+// pollAmule 轮询 aMule 队列直到完成/失败/取消。
+// 完成判定：percent>=100 且产物出现在浣熊可见的 Incoming 挂载路径
+// （compose 里 amuled 与浣熊共享卷；未配 incoming_path 时按 percent 判定并登记路径）。
+func (e *ExternalExecutor) pollAmule(ctx context.Context, t *store.Task, hash string) {
+	ticker := time.NewTicker(e.pollI)
+	defer ticker.Stop()
+	queryErrs := 0
+	for {
+		select {
+		case <-ctx.Done():
+			e.markCancelled(t.ID, "downloading")
+			return
+		case <-ticker.C:
+		}
+		// 取消位检查（DB 轮询，与 qB 任务同语义）。aMule 侧 v1 不做远端取消：
+		// amulecmd 无按哈希取消命令，任务标记取消后需在 aMule 侧手动移除（事件里如实说明）。
+		if cur, err := e.mgr.st.GetTask(t.ID); err == nil {
+			if cur.CancelRequested {
+				e.markCancelled(t.ID, "downloading")
+				_ = e.mgr.st.AppendEvent(t.ID, "warn", "amule_cancel_manual",
+					"任务已取消；aMule 侧对应下载请在 aMule 界面手动移除", fmt.Sprintf(`{"hash":%q}`, hash))
+				return
+			}
+		}
+		downloads, err := e.amule.Downloads(ctx)
+		if err != nil {
+			// aMule 短暂不可用不立即失败：连续失败到 max_attempts 次再判失败（同 pollQB）
+			queryErrs++
+			if queryErrs < t.MaxAttempts {
+				continue
+			}
+			e.fail(t.ID, "AMULE_QUERY_FAILED", err.Error(), fixHintRetry())
+			return
+		}
+		queryErrs = 0
+		var cur *AmuleDownload
+		for i := range downloads {
+			if downloads[i].Hash == hash {
+				cur = &downloads[i]
+				break
+			}
+		}
+		if cur == nil {
+			// aMule 登记是异步的，队列里还没有 → 继续等
+			continue
+		}
+		pct := cur.Percent
+		_ = e.mgr.st.UpdateTaskFields(t.ID, map[string]any{
+			"progress":        pct,
+			"downloaded_size": cur.Done,
+			"expected_size":   cur.Size,
+		}, "")
+		e.mgr.hub.Broadcast("task.progress", map[string]any{
+			"task_id": t.ID, "progress": pct, "speed_bps": 0,
+			"downloaded_size": cur.Done, "expected_size": cur.Size,
+			"progress_known": cur.Size > 0,
+		})
+		if pct >= 100 {
+			name := firstNonEmptyStr(cur.Name, t.Title)
+			// savePath 传 Incoming 目录本身：finish 按「目录存在与否」决定登记
+			// 目录还是目录+文件名，这里不预拼（避免双重拼接）。
+			e.finish(t, e.amuleIncoming, name, cur.Size)
 			return
 		}
 	}

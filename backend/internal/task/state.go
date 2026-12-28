@@ -25,6 +25,7 @@ const (
 	KindRecord   = "record"
 	KindQB       = "qb"
 	KindN115     = "n115"
+	KindAmule    = "amule" // ed2k 链接 → aMule 外部通道（docs/01 §5.8 同语义）
 	KindPost     = "postprocess"
 )
 

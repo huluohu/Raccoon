@@ -36,3 +36,44 @@ services:
       # RACCOON_DOWNLOAD_DIR: "/downloads"  # 下载目录默认已由镜像锁定为 /downloads；换路径改这里并同步挂载
       # RACCOON_AUTH_DISABLED: "true"  # 免登录模式：打开即用（仅限隔离内网——任何能访问 8530 的人都有全部权限）
     restart: unless-stopped
+
+  # ---- aMule 外部通道（可选，ED2K 下载）----
+  # 默认不启动：`docker compose --profile amule up -d` 按需拉起。
+  # 两个容器通过共享卷交换产物：amuled 完成后写入 /data/amule-incoming，
+  # 浣熊按设置页的「aMule 完成目录」从同一挂载登记产物。
+  # 启用后到设置页填：EC 地址=amuled、端口=4712、密码=下方 EC_PASSWORD 原文。
+  amuled:
+    image: debian:bookworm-slim
+    container_name: amuled
+    profiles: ["amule"]
+    ports:
+      - "127.0.0.1:4712:4712"   # EC 端口；raccoon 容器走默认网桥，设置页 EC 地址填宿主机网关 IP（Linux 通常 172.17.0.1）
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        apt-get update -qq && apt-get install -y -qq amule-daemon >/dev/null
+        mkdir -p /root/.aMule /data/amule-incoming
+        PW_HASH=$$(echo -n "$${EC_PASSWORD}" | md5sum | cut -d" " -f1)
+        cat > /root/.aMule/amule.conf <<EOF
+        [ExternalConnect]
+        ECUseTCPPort=1
+        ECPort=4712
+        ECPassword=$${PW_HASH}
+        AcceptExternalConnections=1
+        [General]
+        IncomingDir=/data/amule-incoming
+        TempDir=/data/amule-temp
+        EOF
+        touch /root/.aMule/server.met
+        exec amuled
+    environment:
+      EC_PASSWORD: "changeme-amule"
+      TZ: Asia/Shanghai
+    volumes:
+      - amule-conf:/root/.aMule
+      - ./downloads/amule-incoming:/data/amule-incoming   # 与浣熊的下载卷同级；设置页「aMule 完成目录」填 /downloads/amule-incoming
+      - ./downloads/amule-temp:/data/amule-temp
+    restart: unless-stopped
+
+volumes:
+  amule-conf:

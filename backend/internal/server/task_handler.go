@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/huluohu/raccoon/internal/amule"
 	"github.com/huluohu/raccoon/internal/engine"
 	"github.com/huluohu/raccoon/internal/httpx"
 	"github.com/huluohu/raccoon/internal/live"
@@ -171,7 +172,7 @@ func (s *Server) handleTasksCreate(w http.ResponseWriter, r *http.Request) error
 		// 入口 URL 是公网地址，不代表链路终点也是——一个 302 就能把服务端
 		// 带到 169.254.169.254（云元数据）或本机管理端口去。
 		// 磁力没有 HTTP 链路（真正去拉种子的是 qB/115），不查重定向。
-		if !engine.IsMagnet(it.URL) {
+		if !engine.IsMagnet(it.URL) && !amule.IsEd2kLink(it.URL) {
 			if err := netguard.CheckRedirectChain(r.Context(), it.URL, netguard.DefaultMaxRedirects); err != nil {
 				return httpx.Validation("链接重定向到不安全地址（防 SSRF）：" + err.Error())
 			}
@@ -199,6 +200,11 @@ func (s *Server) handleTasksCreate(w http.ResponseWriter, r *http.Request) error
 	needEngine := true
 	for _, it := range req.Items {
 		if k, kerr := normalizeSubmitKind(it.Kind); kerr == nil && k != "" && k != task.KindDownload {
+			needEngine = false
+			break
+		}
+		if it.Kind == "" && amule.IsEd2kLink(it.URL) {
+			// ed2k 固定走 aMule 外部通道，不需要本机 yt-dlp。
 			needEngine = false
 			break
 		}
@@ -433,6 +439,15 @@ func (s *Server) handleParse(w http.ResponseWriter, r *http.Request) error {
 	if err := validateOutboundURL(req.URL); err != nil {
 		return err
 	}
+	// ed2k 链接没有「解析预览」（清晰度/时长是磁力类链接没有的东西，ed2k 也一样
+	// ——真正去下载的是 aMule，本服务不预取任何内容）。直接引导提交。
+	if amule.IsEd2kLink(strings.TrimSpace(req.URL)) {
+		return &httpx.Error{
+			HTTP:    http.StatusUnprocessableEntity,
+			Code:    "ED2K_NO_PREVIEW",
+			Message: "ed2k 链接无需解析预览，直接提交即可（需已在设置页配置 aMule 连接）",
+		}
+	}
 	// SSRF 防护第二层：重定向逐跳复查（≤5 跳）。
 	//
 	// 解析端点同样会发起实际请求（引擎去抓页面），所以这里也要查——
@@ -548,9 +563,17 @@ func validateOutboundURL(raw string) error {
 		}
 		return nil
 	}
+	// ed2k 链接：aMule 通道的入口形态（同磁力：没有主机名、不发起 HTTP 请求，
+	// 真正去下载的是 aMule）。只校验链接结构合法。
+	if amule.IsEd2kLink(raw) {
+		return nil
+	}
+	if strings.HasPrefix(strings.ToLower(raw), "ed2k://") {
+		return httpx.Validation("ed2k 链接无效：应为 ed2k://|file|文件名|大小|32位哈希|/ 形态")
+	}
 	u := strings.ToLower(raw)
 	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
-		return httpx.Validation("仅支持 http/https 链接或 magnet 磁力链接")
+		return httpx.Validation("仅支持 http/https 链接、magnet 磁力或 ed2k 链接")
 	}
 	host := hostOf(raw)
 	if host == "" {

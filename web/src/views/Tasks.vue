@@ -93,6 +93,19 @@ async function onPreview(target?: string) {
   submitting.value = true
   parseErr.value = ''
   preview.value = null
+  // ed2k 链接没有「解析预览」（下载由 aMule 完成），直接入队。
+  if (/^ed2k:\/\//i.test(link)) {
+    try {
+      await tasks.submit(link)
+      url.value = ''
+      toast.success('ed2k 任务已加入队列（aMule 通道）')
+    } catch (e) {
+      parseErr.value = errorText(e, '加入下载失败')
+    } finally {
+      submitting.value = false
+    }
+    return
+  }
   // 跳过预览：直接入队（用默认画质），不弹预览卡。
   if (skipPreview.value) {
     try {

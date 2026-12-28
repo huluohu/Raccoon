@@ -29,8 +29,17 @@ export interface LinkCheck {
  * URL 匹配：协议头 + 主机名，够用且不引入歧义。
  * 主机名允许为空（`https://` 这种残缺输入也要能匹配到），
  * 由后面的主机名检查给出更准确的提示。
+ * ed2k 链接（ed2k://|file|…）没有主机名，单独识别。
  */
 const URL_RE = /https?:\/\/[^\s"'<>，。；、）】]*/i
+/** ed2k 文件链接：ed2k://|file|名称|大小|32位哈希|/ */
+const ED2K_RE = /ed2k:\/\/\|file\|[^|]+\|\d+\|[0-9A-Fa-f]{32}\|\//i
+
+/** 判断文本里是否含 ed2k 文件链接，返回第一个匹配。 */
+export function extractEd2k(text: string): string {
+  const m = ED2K_RE.exec(text.trim())
+  return m ? m[0] : ''
+}
 
 /**
  * 从任意文本里提取第一个 http/https 链接。
@@ -79,6 +88,12 @@ export function checkLink(text: string): LinkCheck {
   const trimmed = text.trim()
   if (!trimmed) {
     return { url: '', ok: false, message: '先粘贴一个链接吧' }
+  }
+
+  // ed2k 文件链接：无需解析预览，直接交给 aMule 通道（设置页配置连接）。
+  const ed2k = extractEd2k(trimmed)
+  if (ed2k) {
+    return { url: ed2k, ok: true, message: '' }
   }
 
   // 文本里有链接就提取；一个都没有但看着像个地址（缺协议头）时，

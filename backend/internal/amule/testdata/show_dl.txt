@@ -1,0 +1,8 @@
+This is amulecmd 2.3.3
+
+Creating client...
+Succeeded! Connection established to aMule 2.3.3
+ > 0000000000000000000000000000ABCD spike-test-file.bin
+ > 	 [0.0%]    0/   0          - Waiting - 001.part.met - Auto [Hi]
+ > 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d 大文件样本.iso
+ > 	 [37.5%]    393216/   1048576          - Downloading - 002.part.met - Auto [Normal]

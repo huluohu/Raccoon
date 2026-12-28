@@ -13,10 +13,43 @@ package server
 import (
 	"context"
 
+	"github.com/huluohu/raccoon/internal/amule"
 	"github.com/huluohu/raccoon/internal/n115"
 	"github.com/huluohu/raccoon/internal/qb"
 	"github.com/huluohu/raccoon/internal/task"
 )
+
+// amuleAdapter 把 *amule.Client 适配成 task.AmuleClient。
+type amuleAdapter struct {
+	c *amule.Client
+}
+
+// NewAmuleAdapter 构造适配器。
+func NewAmuleAdapter(c *amule.Client) task.AmuleClient {
+	if c == nil {
+		return nil
+	}
+	return &amuleAdapter{c: c}
+}
+
+func (a *amuleAdapter) Add(ctx context.Context, link string) error {
+	return a.c.Add(ctx, link)
+}
+
+func (a *amuleAdapter) Downloads(ctx context.Context) ([]task.AmuleDownload, error) {
+	ds, err := a.c.Downloads(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]task.AmuleDownload, 0, len(ds))
+	for _, d := range ds {
+		out = append(out, task.AmuleDownload{
+			Hash: d.Hash, Name: d.Name, Percent: d.Percent,
+			Done: d.Done, Size: d.Size, Status: d.Status,
+		})
+	}
+	return out, nil
+}
 
 // qbAdapter 把 *qb.Client 适配成 task.QBClient。
 type qbAdapter struct {

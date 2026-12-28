@@ -48,6 +48,23 @@ describe('checkLink', () => {
     expect(r.message).toContain('先粘贴一个链接')
   })
 
+  it('ed2k 文件链接直接放行（aMule 通道，无预览）', () => {
+    const r = checkLink('ed2k://|file|老资源.iso|1048576|1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d|/')
+    expect(r.ok).toBe(true)
+    expect(r.url).toBe('ed2k://|file|老资源.iso|1048576|1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d|/')
+  })
+
+  it('带分享文案的 ed2k 链接能被提取', () => {
+    const r = checkLink('拿去 ed2k://|file|x.bin|1|0000000000000000000000000000abcd|/ 老资源')
+    expect(r.ok).toBe(true)
+    expect(r.url).toContain('ed2k://|file|')
+  })
+
+  it('哈希不足 32 位的 ed2k 视为无效', () => {
+    const r = checkLink('ed2k://|file|x.bin|1|abc|/')
+    expect(r.ok).toBe(false)
+  })
+
   it('缺协议头时明确告诉用户补 http://', () => {
     const r = checkLink('www.bilibili.com/video/BV1xx')
     expect(r.ok).toBe(false)
