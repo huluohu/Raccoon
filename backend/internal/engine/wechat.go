@@ -59,7 +59,9 @@ func (w *WeChatEngine) Resolve(ctx context.Context, rawURL string, opts ResolveO
 	}
 
 	// 2. 分享链接：finder-preview 真实元数据接口（generalToken 空串免登录；
-	// 平台账号页配置的视频号凭据会以 Cookie 形态携带，登录态能力待凭据到达实测）
+	// 平台账号页配置的视频号凭据会以 Cookie 形态携带。2026-12-28 带真实
+	// 登录态实测：get_feed_info 仍只返回元数据不出流——登录态改变的是
+	// 凭据可用性与自有账号能力，不改变「分享链接无流」这一平台硬边界）
 	if resolve.IsWeChatShareURL(rawURL) {
 		res, err := resolve.ResolveWeChatChannelsWithCookie(ctx, rawURL,
 			readCookieHeader(opts.Cookies), proxyClient(opts.Proxy))

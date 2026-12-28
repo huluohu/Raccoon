@@ -49,4 +49,5 @@ export const PLATFORM_LABELS: Record<string, string> = {
   netease: '网易云音乐',
   zhihu: '知乎',
   douyu: '斗鱼',
+  wechat: '微信视频号',
 }

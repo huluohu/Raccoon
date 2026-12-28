@@ -206,12 +206,57 @@ func bilibiliNavProbe(ctx context.Context, platform, plain string) ProbeOutcome 
 	return ProbeUnreachable
 }
 
+// wechatAuthDataProbe 视频号助手会话探针。
+//
+// auth_data 用 Cookie 鉴权：会话缺失/失效返回 errCode=300330，
+// 有效会话返回 errCode=0 且 data.userAttr 是本人资料
+//（2026-12-28 匿名与真会话各实测一次）。扫码登录的会话即由此保活。
+func wechatAuthDataProbe(ctx context.Context, platform, plain string) ProbeOutcome {
+	if platform != "wechat" && platform != "wechat_channels" {
+		return ProbeUnreachable
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		"https://channels.weixin.qq.com/cgi-bin/mmfinderassistant-bin/auth/auth_data?data=%7B%7D", nil)
+	if err != nil {
+		return ProbeUnreachable
+	}
+	req.Header.Set("Cookie", plain)
+	req.Header.Set("User-Agent", "Mozilla/5.0 Raccoon/1.0")
+	req.Header.Set("Referer", "https://channels.weixin.qq.com/")
+	client := &http.Client{Timeout: 8 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ProbeUnreachable // 网络问题不是凭据问题
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return ProbeUnauthorized
+		}
+		return ProbeUnreachable
+	}
+	buf := make([]byte, 4096)
+	n, _ := resp.Body.Read(buf)
+	body := string(buf[:n])
+	switch {
+	case strings.Contains(body, `"errCode":0`):
+		return ProbeOK
+	case strings.Contains(body, `"errCode":300330`):
+		return ProbeUnauthorized
+	default:
+		// 未知业务码语义不明：不据此判凭据死活（宁可漏报也不误报）。
+		return ProbeUnreachable
+	}
+}
+
 // defaultPlatformProbe 平台探针路由：已实现探针的平台走探针，
 // 其余平台返回 ProbeUnreachable（不判断、不改状态）。
 func defaultPlatformProbe(ctx context.Context, platform, plain string) ProbeOutcome {
 	switch platform {
 	case "bilibili":
 		return bilibiliNavProbe(ctx, platform, plain)
+	case "wechat", "wechat_channels":
+		return wechatAuthDataProbe(ctx, platform, plain)
 	}
 	return ProbeUnreachable
 }
