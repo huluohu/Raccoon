@@ -92,14 +92,32 @@ type weChatFeedResp struct {
 }
 
 // ResolveWeChatChannels 解析视频号分享链接的元数据（标题/作者/封面/日期）。
-// 注意：只给元数据，不给视频流——Web 面没有流接口，下载仍需客户端直链。
+// cookieHeader：可选的 channels.weixin.qq.com 登录态 Cookie（平台账号页配置的
+// 凭据）。2026-12-28 实测：匿名（generalToken 空串）即可拿元数据；携带登录态
+// Cookie 能否解锁更多能力（如视频流）尚未验证——凭据到达后第一时间实测，
+// 不臆测。注意：无论是否携带，本接口都只给元数据，不给视频流。
 func ResolveWeChatChannels(ctx context.Context, rawURL string, hc *http.Client) (*Resolution, error) {
+	return resolveWeChatChannels(ctx, rawURL, hc, "")
+}
+
+// ResolveWeChatChannelsWithCookie 携带登录态 Cookie 的解析（引擎在有凭据时使用）。
+func ResolveWeChatChannelsWithCookie(ctx context.Context, rawURL, cookieHeader string, hc *http.Client) (*Resolution, error) {
+	return resolveWeChatChannels(ctx, rawURL, hc, cookieHeader)
+}
+
+func resolveWeChatChannels(ctx context.Context, rawURL string, hc *http.Client, cookieHeader string) (*Resolution, error) {
 	id := ParseWeChatShareID(rawURL)
 	if id == "" {
 		return nil, fmt.Errorf("%w: 未能从链接提取视频号短码", ErrNotFound)
 	}
+	generalToken := ""
+	for _, pair := range strings.Split(cookieHeader, "; ") {
+		if kv := strings.SplitN(pair, "=", 2); len(kv) == 2 && kv[0] == "token" {
+			generalToken = kv[1]
+		}
+	}
 	payload, _ := json.Marshal(map[string]any{
-		"baseReq":  map[string]any{"generalToken": ""},
+		"baseReq":  map[string]any{"generalToken": generalToken},
 		"shortUri": id,
 	})
 	endpoint := strings.TrimSuffix(weChatPreviewAPIBase, "/") + "/feed/get_feed_info?_pageUrl=" +
@@ -115,6 +133,9 @@ func ResolveWeChatChannels(ctx context.Context, rawURL string, hc *http.Client) 
 	// "permission verification failed"，带上即通），TLS 指纹反而不是门槛。
 	req.Header.Set("Origin", "https://channels.weixin.qq.com")
 	req.Header.Set("Accept", "application/json, text/plain, */*")
+	if cookieHeader != "" {
+		req.Header.Set("Cookie", cookieHeader)
+	}
 	if hc == nil {
 		hc = &http.Client{Timeout: RequestTimeout}
 	}

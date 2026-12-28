@@ -16,6 +16,7 @@ package engine
 
 import (
 	"context"
+	"os"
 	"strings"
 
 	"github.com/huluohu/raccoon/internal/resolve"
@@ -57,9 +58,11 @@ func (w *WeChatEngine) Resolve(ctx context.Context, rawURL string, opts ResolveO
 		}, nil
 	}
 
-	// 2. 分享链接：finder-preview 真实元数据接口（generalToken 空串免登录）
+	// 2. 分享链接：finder-preview 真实元数据接口（generalToken 空串免登录；
+	// 平台账号页配置的视频号凭据会以 Cookie 形态携带，登录态能力待凭据到达实测）
 	if resolve.IsWeChatShareURL(rawURL) {
-		res, err := resolve.ResolveWeChatChannels(ctx, rawURL, proxyClient(opts.Proxy))
+		res, err := resolve.ResolveWeChatChannelsWithCookie(ctx, rawURL,
+			readCookieHeader(opts.Cookies), proxyClient(opts.Proxy))
 		if err != nil {
 			return nil, resolveEngineErr(err, "视频号")
 		}
@@ -73,6 +76,34 @@ func (w *WeChatEngine) Resolve(ctx context.Context, rawURL string, opts ResolveO
 			"或视频直链（finder.video.qq.com/…mp4，可直接下载）；" +
 			"微信不对 Web 端提供视频号视频流",
 	}
+}
+
+// readCookieHeader 读临时 Netscape cookie 文件内容，转为一行 Cookie 头
+// （平台账号页配置的视频号凭据，分享链接元数据请求会携带）。
+func readCookieHeader(path string) string {
+	if path == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var pairs []string
+	for _, l := range strings.Split(string(raw), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		parts := strings.Split(l, "\t")
+		if len(parts) >= 7 {
+			name := strings.TrimSpace(parts[5])
+			val := strings.TrimSpace(parts[6])
+			if name != "" {
+				pairs = append(pairs, name+"="+val)
+			}
+		}
+	}
+	return strings.Join(pairs, "; ")
 }
 
 // wechatShareToResolveResult 分享链接元数据 → 引擎预览结果（如实标注无流）。

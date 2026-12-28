@@ -23,6 +23,7 @@ export const CONTENT_PLATFORMS = [
   'netease',
   'zhihu',
   'douyu',
+  'wechat',
 ] as const
 
 /** 集成组件：与外部系统的连接凭据（Telegram Bot、115、qBittorrent）。 */
