@@ -636,8 +636,10 @@ func (m *Manager) Preview(ctx context.Context, url string, proxyOpt ...string) (
 
 	cookieFile := m.previewCookieFile(url)
 	defer m.cookieWriter().removeCookieFile(cookieFile)
+	yuanbaoFile := m.previewYuanbaoCookieFile(url)
+	defer m.cookieWriter().removeCookieFile(yuanbaoFile)
 
-	res, usedProxy, routeNote, err := m.resolveWithProxy(ctx, eng, url, cookieFile, primary, fallback, PreviewResolveTimeout)
+	res, usedProxy, routeNote, err := m.resolveWithProxy(ctx, eng, url, cookieFile, yuanbaoFile, primary, fallback, PreviewResolveTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -686,6 +688,25 @@ func (m *Manager) previewCookieFile(url string) string {
 		return ""
 	}
 	path, err := m.cookieWriter().writeCookieFile(platform, plain)
+	if err != nil {
+		return ""
+	}
+	return path
+}
+
+// previewYuanbaoCookieFile 视频号分享链接专用：取「腾讯元宝」凭据 → 临时文件。
+// 元宝登录态是分享链接直链解析的钥匙（resolve/wechat_yuanbao.go 通道），
+// 与微信自身的会话 Cookie 是两把不同的钥匙，所以单独一路传入。
+// 非视频号链接一律返回空串（不写盘、不解密）。
+func (m *Manager) previewYuanbaoCookieFile(url string) string {
+	if m.creds == nil || !engine.IsWeChatChannelsURL(url) {
+		return ""
+	}
+	plain, err := m.creds.PlatformCredential(context.Background(), "yuanbao")
+	if err != nil || plain == "" {
+		return ""
+	}
+	path, err := m.cookieWriter().writeCookieFile("yuanbao", plain)
 	if err != nil {
 		return ""
 	}

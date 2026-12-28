@@ -2,20 +2,22 @@ package engine
 
 // wechat.go：微信视频号解析与下载支持。
 //
-// 能力边界（2026-12-23/28 两轮实测，含用户真实分享链接验证）：
-//   - 分享链接（weixin.qq.com/sph/…）：finder-preview Web 面只提供元数据
-//     （generalToken 空串免登录），不提供视频流——见 resolve/wechat_channels.go。
-//   - 视频流的唯一真实来源：微信客户端播放时产生的 finder.video.qq.com 直链，
-//     用户复制后直接提交下载（引擎直链路径）。
-//   - 历史的「元宝桥接」接口（yuanbao.tencent.com/api/agent/wechat_video/resolve）
-//     实测 404——最初实现是臆造的，自上线起从未走通，2026-12-28 连同
-//     「平台账号」页的元宝 Cookie 入口一并彻底移除：接口不存在，
-//     引导用户配置一个无处消费的凭据是在浪费用户时间。
-//   - 微信把视频号的流锁在微信生态内（手机/PC 客户端/登录后的网页会话），
-//     全自动分享链接下载需要微信登录态，属产品级立项（见记忆归档）。
+// 能力边界（2026-12-23/28 多轮实测与纠错，含用户真实分享链接验证）：
+//   - 分享链接（weixin.qq.com/sph/…）元数据（标题/作者/封面）匿名可取
+//     （generalToken 空串）——resolve/wechat_channels.go。
+//   - 分享链接的**视频直链**靠腾讯元宝解析通道（resolve/wechat_yuanbao.go）：
+//     元宝登录态 → get_parse_result 换临时凭据 → 预览接口带凭据重打 →
+//     feedInfo 出 h264/h265 直链。元宝 Cookie 在「平台账号」页配置
+//     （hy_user/hy_token，网页元宝复制一次即可），配置后粘贴分享链接直接下载。
+//   - 历史教训存档：最初实现的元宝桥接端点路径（/api/agent/wechat_video/resolve）
+//     是臆造的，404 后曾被整体定性为「概念不存在」而删除——错。概念真实存在
+//     （开源 sph-download / ltaoo/wx_channels_download 同源机制），错的只是
+//     那条路径。2026-12-28 从 sph-download 源码核对出真实端点并匿名实测钉死。
+//   - 微信客户端播放产生的 finder.video.qq.com 直链可直接提交下载（引擎直链路径）。
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 
@@ -58,17 +60,21 @@ func (w *WeChatEngine) Resolve(ctx context.Context, rawURL string, opts ResolveO
 		}, nil
 	}
 
-	// 2. 分享链接：finder-preview 真实元数据接口（generalToken 空串免登录；
-	// 平台账号页配置的视频号凭据会以 Cookie 形态携带。2026-12-28 带真实
-	// 登录态实测：get_feed_info 仍只返回元数据不出流——登录态改变的是
-	// 凭据可用性与自有账号能力，不改变「分享链接无流」这一平台硬边界）
+	// 2. 分享链接：元数据匿名可取；配置了元宝登录态则进一步解析视频直链。
 	if resolve.IsWeChatShareURL(rawURL) {
 		res, err := resolve.ResolveWeChatChannelsWithCookie(ctx, rawURL,
 			readCookieHeader(opts.Cookies), proxyClient(opts.Proxy))
 		if err != nil {
 			return nil, resolveEngineErr(err, "视频号")
 		}
-		return wechatShareToResolveResult(res), nil
+		out := wechatShareToResolveResult(res)
+		if videoURL, yerr := wechatYuanbaoVideoURL(ctx, rawURL, opts.YuanbaoCookies, opts.Proxy); yerr == nil && videoURL != "" {
+			// 元宝通路可用：直链就绪（Download 会重新解析拿新鲜临时 URL）。
+			out.Formats = []FormatInfo{
+				{Quality: "best", Note: "原画直链（元宝解析，链接时效短，下载时自动重新解析）"},
+			}
+		}
+		return out, nil
 	}
 
 	// 3. 其它微信链接：如实告知能力边界
@@ -108,7 +114,8 @@ func readCookieHeader(path string) string {
 	return strings.Join(pairs, "; ")
 }
 
-// wechatShareToResolveResult 分享链接元数据 → 引擎预览结果（如实标注无流）。
+// wechatShareToResolveResult 分享链接元数据 → 引擎预览结果。
+// 未配元宝登录态时如实说明下载需要哪把钥匙；配了则由调用方改写 Formats。
 func wechatShareToResolveResult(res *resolve.Resolution) *ResolveResult {
 	return &ResolveResult{
 		Title:      res.Title,
@@ -119,25 +126,33 @@ func wechatShareToResolveResult(res *resolve.Resolution) *ResolveResult {
 		Platform:   "wechat",
 		IsPlaylist: false,
 		Formats: []FormatInfo{
-			{Quality: "best", Note: "元数据预览；下载需从微信客户端复制视频直链提交"},
+			{Quality: "best", Note: "元数据预览；配置腾讯元宝凭据后分享链接可直接下载"},
 		},
 	}
 }
 
+// wechatYuanbaoVideoURL 读元宝凭据临时文件并解析分享链接直链（无凭据返回空）。
+func wechatYuanbaoVideoURL(ctx context.Context, rawURL, yuanbaoCookieFile, proxy string) (string, error) {
+	cookie := readCookieHeader(yuanbaoCookieFile)
+	if cookie == "" {
+		return "", nil // 未配置元宝登录态：交由调用方走诚实指引
+	}
+	return resolve.ResolveWeChatVideoViaYuanbao(ctx, rawURL, cookie, proxyClient(proxy))
+}
+
 // Download 下载微信视频号内容。
 func (w *WeChatEngine) Download(ctx context.Context, rawURL string, opts DownloadOpts, onProgress func(Progress)) ([]DownloadedFile, error) {
-	// 视频流的唯一真实来源是微信客户端播放时的 finder.video.qq.com 直链；
-	// 分享链接与其它微信页面不含流（微信不对 Web 端提供），如实指引。
-	if !strings.Contains(rawURL, "finder.video.qq.com") && !strings.HasSuffix(strings.Split(rawURL, "?")[0], ".mp4") {
+	isShare := resolve.IsWeChatShareURL(rawURL)
+	isDirect := strings.Contains(rawURL, "finder.video.qq.com") || strings.HasSuffix(strings.Split(rawURL, "?")[0], ".mp4")
+	if !isShare && !isDirect {
 		return nil, &EngineError{
-			Code: "NOT_SUPPORTED",
-			Message: "微信不对 Web 端提供视频号视频流，分享链接仅能预览元数据（标题/作者/封面）；" +
-				"请从微信客户端复制视频直链（finder.video.qq.com/…mp4）后重新提交下载",
+			Code:    "NOT_FOUND",
+			Message: "仅支持视频号分享链接（weixin.qq.com/sph/…）或视频直链（finder.video.qq.com/…mp4）",
 		}
 	}
 
 	// 媒体直链下载：交由 yt-dlp（原生支持任何 direct HTTP MP4 视频流）
-	if w.ytdlp != nil {
+	if w.ytdlp != nil && isDirect {
 		optsClean := opts
 		optsClean.Cookies = "" // 直链不需要也不应携带任何站点凭据
 		// finder CDN 的 URL 当 generic title 是脏名（direct_name.go 教训），用固定标题+URL 指纹命名
@@ -146,5 +161,38 @@ func (w *WeChatEngine) Download(ctx context.Context, rawURL string, opts Downloa
 		return w.ytdlp.Download(ctx, rawURL, optsClean, onProgress)
 	}
 
-	return nil, &EngineError{Code: "ENGINE_UNAVAILABLE", Message: "底层下载器不可用"}
+	// 分享链接下载：元宝解析通道（凭据中心配置腾讯元宝登录态后即可直下）
+	if videoURL, err := wechatYuanbaoVideoURL(ctx, rawURL, opts.YuanbaoCookies, opts.HTTPProxy); err != nil {
+		if errors.Is(err, resolve.YuanbaoAuthExpiredError) {
+			return nil, &EngineError{
+				Code: "CREDENTIAL_REQUIRED",
+				Message: "视频号分享链接下载需要腾讯元宝登录态（当前缺失或已失效）；" +
+					"到「平台账号」页配置元宝凭据后重试",
+			}
+		}
+		return nil, &EngineError{Code: "RESOLVE_FAILED", Message: "视频号解析失败: " + err.Error()}
+	} else if videoURL != "" {
+		optsClean := opts
+		optsClean.Cookies = "" // 元宝解析后的直链不再携带任何站点凭据
+		// finder CDN 校验站内 Referer（缺了 403）
+		optsClean.Referer = "https://channels.weixin.qq.com/"
+		optsClean.WriteInfoJSON = false
+		if optsClean.NameTmpl == "" {
+			// 用分享链接元数据做确定性命名（标题可取则取，取不到退短链指纹）
+			title := "微信视频号内容"
+			if res, rerr := resolve.ResolveWeChatChannels(ctx, rawURL, proxyClient(opts.HTTPProxy)); rerr == nil && res.Title != "" {
+				title = res.Title
+			}
+			optsClean.NameTmpl = directNameTmpl(title, urlSlug(rawURL))
+		}
+		return w.ytdlp.Download(ctx, videoURL, optsClean, onProgress)
+	}
+
+	// 未配置元宝登录态：如实告知钥匙在哪
+	return nil, &EngineError{
+		Code: "CREDENTIAL_REQUIRED",
+		Message: "视频号分享链接下载需要腾讯元宝登录态：到「平台账号」页添加「腾讯元宝」凭据" +
+			"（网页版元宝登录后复制 Cookie，含 hy_user/hy_token），配置后分享链接可直接下载；" +
+			"已有视频直链（finder.video.qq.com/…mp4）也可直接提交",
+	}
 }

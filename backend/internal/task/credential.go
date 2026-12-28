@@ -214,6 +214,8 @@ func cookieDomainFor(platform string) string {
 		return ".soundcloud.com"
 	case "wechat", "wechat_channels":
 		return ".channels.weixin.qq.com"
+	case "yuanbao":
+		return ".yuanbao.tencent.com"
 	// 以下平台的 Cookie 需要登录态才有意义（作品/收藏/相册是私有的），
 	// 域名取自 engine.platformOf 的同一份平台清单——
 	// 两边必须同源：平台标识产不出「zhihu」时，凭据就永远送不到（2026-10-30 修）。

@@ -52,14 +52,19 @@ type Engine interface {
 type (
 	ResolveOpts struct {
 		Cookies string // cookie 文件路径（凭据中心派生，可为空）
-		Proxy   string // 网络代理（net.proxy，空=直连）。解析与下载必须同出口，否则会「解析成功、下载超时」
+		// YuanbaoCookies 腾讯元宝登录态的临时 cookie 文件路径（可为空）。
+		// 视频号分享链接的直链解析靠元宝侧签发临时凭据（wechat_yuanbao.go），
+		// 与微信本身的会话 Cookie 是两把不同的钥匙，所以单独一路传入。
+		YuanbaoCookies string
+		Proxy          string // 网络代理（net.proxy，空=直连）。解析与下载必须同出口，否则会「解析成功、下载超时」
 	}
 	DownloadOpts struct {
-		Cookies   string
-		Format    string // 质量选择串（如 1080p 映射的 yt-dlp format 表达式）
-		SaveDir   string
-		NameTmpl  string // -o 模板
-		RateLimit int64  // 0=不限
+		Cookies        string
+		YuanbaoCookies string // 元宝登录态临时文件路径（视频号分享链接解析用，可为空）
+		Format         string // 质量选择串（如 1080p 映射的 yt-dlp format 表达式）
+		SaveDir        string
+		NameTmpl       string // -o 模板
+		RateLimit      int64  // 0=不限
 		// MaxFilesize 单文件体积上限（字节）；0=不限。
 		//
 		// 为什么需要（2026-10-30 加固）：此前没有任何体积上限，一个

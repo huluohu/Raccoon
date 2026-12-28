@@ -77,6 +77,13 @@ const KINDS = [
 ]
 
 const kindHint = computed(() => KINDS.find((k) => k.value === form.value.kind)?.hint ?? '')
+
+/** 平台专用指引：元宝登录态是视频号分享链接下载的钥匙，粘贴方式要写清。 */
+const PLATFORM_HINTS: Record<string, string> = {
+  yuanbao:
+    '视频号分享链接下载的钥匙：浏览器登录 yuanbao.tencent.com → F12 → 应用/Application → Cookie → 复制整串（需含 hy_user 与 hy_token）粘贴到这里。',
+}
+const platformHint = computed(() => PLATFORM_HINTS[form.value.platform] ?? '')
 const isEditing = computed(() => editing.value !== null)
 const valuePlaceholder = computed(() =>
   isEditing.value ? '留空表示不修改（当前 ' + (editing.value?.preview ?? '已设置') + '）' : kindHint.value,
@@ -241,6 +248,7 @@ onMounted(load)
             正在添加自定义平台：
             <button type="button" class="linklike" @click="useCustomPlatform = false">返回内置平台列表</button>
           </span>
+          <span v-else-if="platformHint" class="field-hint">{{ platformHint }}</span>
         </label>
 
         <label v-if="useCustomPlatform" class="field">

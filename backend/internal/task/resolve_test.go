@@ -64,7 +64,7 @@ func TestResolveAttempts_出口优先级(t *testing.T) {
 func TestResolveWithProxy_主出口成功不切换(t *testing.T) {
 	m := newExtTestManager(t)
 	eng := &proxyChainEngine{}
-	res, used, note, err := m.resolveWithProxy(context.Background(), eng, "https://x/1", "", "http://p:1", "", 0)
+	res, used, note, err := m.resolveWithProxy(context.Background(), eng, "https://x/1", "", "", "http://p:1", "", 0)
 	if err != nil {
 		t.Fatalf("不应报错: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestResolveWithProxy_网络异常切备用出口(t *testing.T) {
 	eng := &proxyChainEngine{
 		errs: []error{netErr("NET_TIMEOUT"), nil},
 	}
-	_, used, note, err := m.resolveWithProxy(context.Background(), eng, "https://x/1", "", "http://p:1", "", 0)
+	_, used, note, err := m.resolveWithProxy(context.Background(), eng, "https://x/1", "", "", "http://p:1", "", 0)
 	if err != nil {
 		t.Fatalf("备用出口应成功: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestResolveWithProxy_平台类错误不换出口(t *testing.T) {
 	eng := &proxyChainEngine{
 		errs: []error{&engine.EngineError{Code: "NOT_FOUND", Message: "视频不存在"}},
 	}
-	_, _, _, err := m.resolveWithProxy(context.Background(), eng, "https://x/1", "", "http://p:1", "", 0)
+	_, _, _, err := m.resolveWithProxy(context.Background(), eng, "https://x/1", "", "", "http://p:1", "", 0)
 	if err == nil {
 		t.Fatal("应返回错误")
 	}
@@ -135,7 +135,7 @@ func TestResolveWithProxy_重试用全新ctx(t *testing.T) {
 	var err error
 	go func() {
 		defer close(done)
-		_, used, _, err = m.resolveWithProxy(ctx, eng, "https://x/1", "", "http://p:1", "", 200*time.Millisecond)
+		_, used, _, err = m.resolveWithProxy(ctx, eng, "https://x/1", "", "", "http://p:1", "", 200*time.Millisecond)
 	}()
 
 	select {
@@ -176,7 +176,7 @@ func TestResolveWithProxy_总错误透传(t *testing.T) {
 	eng := &proxyChainEngine{
 		errs: []error{netErr("NET_TIMEOUT"), netErr("HTTP_5XX")},
 	}
-	_, _, _, err := m.resolveWithProxy(context.Background(), eng, "https://x/1", "", "http://p:1", "", 0)
+	_, _, _, err := m.resolveWithProxy(context.Background(), eng, "https://x/1", "", "", "http://p:1", "", 0)
 	if err == nil {
 		t.Fatal("应返回错误")
 	}

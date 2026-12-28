@@ -63,12 +63,12 @@ func TestWeChatEngine_ResolveShareLinkMetadata(t *testing.T) {
 	if out.AiredAt != 1797960052 || out.VideoID != "AjVwphyfDH" {
 		t.Errorf("AiredAt/VideoID 映射错: %+v", out)
 	}
-	if len(out.Formats) != 1 || !strings.Contains(out.Formats[0].Note, "视频直链") {
-		t.Fatalf("Formats 应如实标注需直链下载: %+v", out.Formats)
+	if len(out.Formats) != 1 || !strings.Contains(out.Formats[0].Note, "元宝") {
+		t.Fatalf("Formats 应如实标注元宝钥匙: %+v", out.Formats)
 	}
 }
 
-// 分享链接 Download：Web 面无流（2026-12-23 实测），如实指引直链路径。
+// 分享链接 Download：未配元宝登录态时如实告知钥匙在哪（元宝解析通道）。
 func TestWeChatEngine_DownloadShareLinkHonest(t *testing.T) {
 	eng := NewWeChatEngine(NewYTDLP("yt-dlp", "ffmpeg"))
 	_, err := eng.Download(context.Background(), "https://weixin.qq.com/sph/AbCdEf", DownloadOpts{}, nil)
@@ -76,11 +76,11 @@ func TestWeChatEngine_DownloadShareLinkHonest(t *testing.T) {
 	if !errors.As(err, &ee) {
 		t.Fatalf("应返回 EngineError，实际 %v", err)
 	}
-	if ee.Code != "NOT_SUPPORTED" {
-		t.Fatalf("code = %s，want NOT_SUPPORTED", ee.Code)
+	if ee.Code != "CREDENTIAL_REQUIRED" {
+		t.Fatalf("code = %s，want CREDENTIAL_REQUIRED", ee.Code)
 	}
-	if !strings.Contains(ee.Message, "finder.video.qq.com") {
-		t.Errorf("错误应指引直链提交路径: %s", ee.Message)
+	if !strings.Contains(ee.Message, "元宝") {
+		t.Errorf("错误应指向元宝凭据配置: %s", ee.Message)
 	}
 }
 

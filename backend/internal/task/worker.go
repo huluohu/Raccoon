@@ -70,7 +70,9 @@ func (w *Worker) Run(ctx context.Context, t *store.Task) {
 	// net.proxy。解析与下载必须走同一个出口——解析走代理成功、下载走直连超时，
 	// 是比「解析失败」更隐蔽的错位。
 	primary, fallback := resolveAttempts("", t.Proxy, w.mgr.cfg.GetString("net.proxy"))
-	res, usedProxy, switchNote, err := w.mgr.resolveWithProxy(ctx, w.eng, t.URL, cookieFile, primary, fallback, 0)
+	yuanbaoFile := w.prepareYuanbaoCookieFile(t)
+	defer w.cleanupCookieFile(yuanbaoFile)
+	res, usedProxy, switchNote, err := w.mgr.resolveWithProxy(ctx, w.eng, t.URL, cookieFile, yuanbaoFile, primary, fallback, 0)
 	if switchNote != "" {
 		fields := map[string]any{
 			"route_path": AppendRoutePath(t.RoutePath, switchNote),
@@ -148,6 +150,7 @@ func (w *Worker) Run(ctx context.Context, t *store.Task) {
 		SaveDir:        saveDir,
 		NameTmpl:       "%(title).120s [%(id)s].%(ext)s",
 		Cookies:        cookieFile,
+		YuanbaoCookies: yuanbaoFile,
 		HTTPProxy:      proxy,
 		RateLimit:      int64(w.mgr.cfg.GetInt("download.rate_limit_bps")),
 		MaxFilesize:    int64(w.mgr.cfg.GetInt("download.max_filesize_mb")) * 1024 * 1024,
@@ -730,6 +733,26 @@ func (w *Worker) prepareCookieFile(t *store.Task) string {
 	path, err := writer.writeCookieFile(platform, plain)
 	if err != nil {
 		w.mgr.log.Warn("临时 cookie 文件写入失败", map[string]any{"task_id": t.ID, "err": err.Error()})
+		return ""
+	}
+	return path
+}
+
+// prepareYuanbaoCookieFile 视频号任务的元宝登录态临时文件（其他任务返回空）。
+// 元宝 Cookie 是分享链接直链解析的钥匙（resolve/wechat_yuanbao.go 通道），
+// 与微信会话 Cookie 各自成一路，所以单独准备、单独清理。
+func (w *Worker) prepareYuanbaoCookieFile(t *store.Task) string {
+	resolver := w.mgr.Credentials()
+	if resolver == nil || !engine.IsWeChatChannelsURL(t.URL) {
+		return ""
+	}
+	plain, err := resolver.PlatformCredential(context.Background(), "yuanbao")
+	if err != nil || plain == "" {
+		return ""
+	}
+	path, err := w.mgr.cookieWriter().writeCookieFile("yuanbao", plain)
+	if err != nil {
+		w.mgr.log.Warn("元宝临时 cookie 文件写入失败", map[string]any{"task_id": t.ID, "err": err.Error()})
 		return ""
 	}
 	return path

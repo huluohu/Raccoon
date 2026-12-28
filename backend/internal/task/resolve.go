@@ -63,7 +63,7 @@ func resolveAttempts(explicit, taskProxy, globalProxy string) (primary, fallback
 func (m *Manager) resolveWithProxy(
 	parent context.Context,
 	eng engine.Engine,
-	url, cookieFile, primary, fallback string,
+	url, cookieFile, yuanbaoFile, primary, fallback string,
 	attemptTimeout time.Duration,
 ) (*engine.ResolveResult, string, string, error) {
 	chain := []string{primary}
@@ -89,7 +89,7 @@ func (m *Manager) resolveWithProxy(
 			attemptCtx, cancel = context.WithTimeout(parent, attemptTimeout)
 		}
 
-		res, err := eng.Resolve(attemptCtx, url, engine.ResolveOpts{Cookies: cookieFile, Proxy: p})
+		res, err := eng.Resolve(attemptCtx, url, engine.ResolveOpts{Cookies: cookieFile, YuanbaoCookies: yuanbaoFile, Proxy: p})
 		if cancel != nil {
 			cancel()
 		}

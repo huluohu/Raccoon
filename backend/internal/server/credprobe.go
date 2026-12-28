@@ -249,6 +249,42 @@ func wechatAuthDataProbe(ctx context.Context, platform, plain string) ProbeOutco
 	}
 }
 
+// yuanbaoParseProbe 腾讯元宝登录态探针。
+//
+// 元宝登录态是视频号分享链接直链解析的钥匙（resolve/wechat_yuanbao.go 通道）。
+// 判别器：解析端点对失效登录态回 HTTP 401/403 + error.code=20000（匿名实测）；
+// 登录态有效时请求会进入业务逻辑（任何业务错码都意味着「会话被接受」）。
+func yuanbaoParseProbe(ctx context.Context, platform, plain string) ProbeOutcome {
+	if platform != "yuanbao" {
+		return ProbeUnreachable
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		"https://yuanbao.tencent.com/api/weixin/get_parse_result",
+		strings.NewReader(`{"type":"video_channel_url","url":"https://weixin.qq.com/sph/probe","scene":1}`))
+	if err != nil {
+		return ProbeUnreachable
+	}
+	req.Header.Set("Cookie", plain)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/plain, */*")
+	req.Header.Set("Referer", "https://yuanbao.tencent.com/")
+	req.Header.Set("Origin", "https://yuanbao.tencent.com")
+	req.Header.Set("User-Agent", "Mozilla/5.0 Raccoon/1.0")
+	client := &http.Client{Timeout: 8 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ProbeUnreachable // 网络问题不是凭据问题
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return ProbeUnauthorized
+	}
+	if resp.StatusCode == http.StatusOK {
+		return ProbeOK
+	}
+	return ProbeUnreachable
+}
+
 // defaultPlatformProbe 平台探针路由：已实现探针的平台走探针，
 // 其余平台返回 ProbeUnreachable（不判断、不改状态）。
 func defaultPlatformProbe(ctx context.Context, platform, plain string) ProbeOutcome {
@@ -257,6 +293,8 @@ func defaultPlatformProbe(ctx context.Context, platform, plain string) ProbeOutc
 		return bilibiliNavProbe(ctx, platform, plain)
 	case "wechat", "wechat_channels":
 		return wechatAuthDataProbe(ctx, platform, plain)
+	case "yuanbao":
+		return yuanbaoParseProbe(ctx, platform, plain)
 	}
 	return ProbeUnreachable
 }

@@ -24,6 +24,7 @@ export const CONTENT_PLATFORMS = [
   'zhihu',
   'douyu',
   'wechat',
+  'yuanbao',
 ] as const
 
 /** 集成组件：与外部系统的连接凭据（Telegram Bot、115、qBittorrent）。 */
@@ -50,4 +51,5 @@ export const PLATFORM_LABELS: Record<string, string> = {
   zhihu: '知乎',
   douyu: '斗鱼',
   wechat: '微信视频号',
+  yuanbao: '腾讯元宝',
 }
