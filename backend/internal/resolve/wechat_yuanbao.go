@@ -221,6 +221,12 @@ func ResolveWeChatVideoViaYuanbao(ctx context.Context, rawURL, cookie string, hc
 }
 
 // postJSON POST JSON 并读回 JSON 应答（额外头带鉴权/来源）。
+// postJSON POST JSON 并读回 JSON 应答（额外头带鉴权/来源）。
+//
+// 必须带浏览器级 User-Agent：真机（2026-12-28 用户部署实例）曾以缺省 UA
+// 请求元宝解析接口，回 HTTP 200 + 空 body（风控静默拦截的形态）——加
+// Chrome UA 与 sph-download 行为对齐。非 200 一律带状态码与 body 摘要
+// 报错，让「空应答/风控页/登录跳转」在任务日志里可辨、可对症。
 func postJSON(ctx context.Context, hc *http.Client, endpoint string, payload any, headers map[string]string) ([]byte, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -231,6 +237,8 @@ func postJSON(ctx context.Context, hc *http.Client, endpoint string, payload any
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -239,9 +247,15 @@ func postJSON(ctx context.Context, hc *http.Client, endpoint string, payload any
 		return nil, err
 	}
 	defer resp.Body.Close()
+	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if readErr != nil {
+		return nil, fmt.Errorf("接口应答读取失败（HTTP %d）: %w", resp.StatusCode, readErr)
+	}
+	trimmed := strings.TrimSpace(strings.TrimPrefix(string(raw), "\ufeff"))
+	snippet := truncateStr(trimmed, 160)
+
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		// 元宝/微信对登录态缺失回 401/403（body 里仍带业务错码，一并读出便于诊断）。
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
 		var e struct {
 			Error *struct {
 				Code any `json:"code"`
@@ -252,12 +266,19 @@ func postJSON(ctx context.Context, hc *http.Client, endpoint string, payload any
 				return nil, YuanbaoAuthExpiredError
 			}
 		}
-		return nil, YuanbaoAuthExpiredError
+		return nil, fmt.Errorf("%w（HTTP %d: %s）", YuanbaoAuthExpiredError, resp.StatusCode, snippet)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("接口返回 HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("接口返回 HTTP %d: %s", resp.StatusCode, snippet)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	// 200 但空 body / HTML 风控页：不是合法 JSON，单独点名。
+	if trimmed == "" {
+		return nil, fmt.Errorf("接口返回空应答（HTTP 200）——大概率被风控拦截：稍后重试、或在平台账号页重新粘贴一次元宝 Cookie 再试")
+	}
+	if strings.HasPrefix(trimmed, "<!DOCTYPE") || strings.HasPrefix(strings.ToLower(trimmed), "<html") {
+		return nil, fmt.Errorf("接口返回 HTML 页而非 JSON（风控/登录页）: %s", snippet)
+	}
+	return raw, nil
 }
 
 // randomHex n 个十六进制字符（_rid 抗缓存用，无需密码学强度）。
