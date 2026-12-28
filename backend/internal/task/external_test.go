@@ -396,7 +396,10 @@ func TestRunAmule_完整生命周期(t *testing.T) {
 		Percent: 100, Done: 1048576, Size: 1048576, Status: "Complete",
 	}}}
 	e := fastExec(m, nil, nil)
-	e.SetAmuleChannel(am, "/data/amule-incoming")
+	e.SetAmuleChannel(
+		func() AmuleClient { return am },
+		func() string { return "/data/amule-incoming" },
+	)
 	e.Run(context.Background(), tk)
 
 	cur, err := m.st.GetTask(tk.ID)
@@ -421,7 +424,10 @@ func TestRunAmule_提交被拒(t *testing.T) {
 	tk := newExtTask(t, m, KindAmule, "ed2k://|file|bad.bin|1|0000000000000000000000000000abcd|/")
 	am := &fakeAmule{addErr: errors.New("aMule 拒绝链接: Wrong link format")}
 	e := fastExec(m, nil, nil)
-	e.SetAmuleChannel(am, "")
+	e.SetAmuleChannel(
+		func() AmuleClient { return am },
+		func() string { return "" },
+	)
 	e.Run(context.Background(), tk)
 
 	cur, err := m.st.GetTask(tk.ID)

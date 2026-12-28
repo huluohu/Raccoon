@@ -37,9 +37,12 @@ func (s *Server) setupIntegrations() {
 	n115Client := s.buildN115Client()
 
 	// 外部通道执行器：磁力/115/ed2k 任务走这里，不进下载引擎。
-	amuleClient := s.buildAmuleClient()
+	// aMule 通道用惰性 provider：amule.* 是 Immediate 配置，改完即生效（每次任务按当前配置构造）。
 	executor := task.NewExternalExecutor(s.tasks, NewQBAdapter(qbClient), NewN115Adapter(n115Client))
-	executor.SetAmuleChannel(NewAmuleAdapter(amuleClient), s.cfg.GetString("amule.incoming_path"))
+	executor.SetAmuleChannel(
+		func() task.AmuleClient { return NewAmuleAdapter(s.buildAmuleClient()) },
+		func() string { return s.cfg.GetString("amule.incoming_path") },
+	)
 	s.tasks.SetExternalExecutor(executor)
 
 	// ---- Telegram Bot ----

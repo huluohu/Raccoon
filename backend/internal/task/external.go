@@ -115,8 +115,8 @@ type ExternalExecutor struct {
 	mgr           *Manager
 	qb            QBClient
 	n115          N115Client
-	amule         AmuleClient
-	amuleIncoming string // aMule Incoming 在浣熊侧的可见路径（完成产物取回）
+	amuleFn       func() AmuleClient // 惰性取客户端：每次任务按**当前配置**构造（amule.* 是 Immediate 配置，改完即生效）
+	amuleIncoming func() string      // Incoming 路径同上
 	pollI         time.Duration
 }
 
@@ -125,9 +125,9 @@ func NewExternalExecutor(mgr *Manager, qb QBClient, n115 N115Client) *ExternalEx
 	return &ExternalExecutor{mgr: mgr, qb: qb, n115: n115, pollI: 5 * time.Second}
 }
 
-// SetAmuleChannel 装配 aMule 通道（可选；未装配时 ed2k 任务如实失败）。
-func (e *ExternalExecutor) SetAmuleChannel(c AmuleClient, incomingPath string) {
-	e.amule = c
+// SetAmuleChannel 装配 aMule 通道（可选；未装配或 provider 返回 nil 时 ed2k 任务如实失败）。
+func (e *ExternalExecutor) SetAmuleChannel(provider func() AmuleClient, incomingPath func() string) {
+	e.amuleFn = provider
 	e.amuleIncoming = incomingPath
 }
 
@@ -355,16 +355,23 @@ func (e *ExternalExecutor) pollN115(ctx context.Context, t *store.Task, ref stri
 
 // runAmule ed2k 任务：提交 aMule → 轮询 → 完成取回 Incoming 产物。
 // 与 qB 同构（docs/01 §5.8）：aMule 不可用时仅该任务失败，其他功能不受影响。
-// 与 qB 同构（docs/01 §5.8）：aMule 不可用时仅该任务失败，其他功能不受影响。
 func (e *ExternalExecutor) runAmule(ctx context.Context, t *store.Task) {
-	if e.amule == nil {
+	if e.amuleFn == nil {
 		e.failWithRoute(t, "AMULE_UNAVAILABLE",
 			"未配置 aMule 连接（设置里填 EC 地址/端口/密码），ed2k 任务无法执行",
 			fixHintGotoSettings(), "aMule 不可用")
 		return
 	}
+	// 惰性构造：按保存动作发生时的**当前**配置拿客户端（改配置即生效，无需重启）。
+	amuleClient := e.amuleFn()
+	if amuleClient == nil {
+		e.failWithRoute(t, "AMULE_UNAVAILABLE",
+			"aMule 连接未配置完整（需 EC 地址与密码），ed2k 任务无法执行",
+			fixHintGotoSettings(), "aMule 不可用")
+		return
+	}
 	hash := amule.Ed2kHash(t.URL)
-	if err := e.amule.Add(ctx, t.URL); err != nil {
+	if err := amuleClient.Add(ctx, t.URL); err != nil {
 		e.failWithRoute(t, "AMULE_SUBMIT_FAILED", err.Error(), fixHintGotoSettings(), "aMule 提交失败")
 		return
 	}
@@ -376,13 +383,13 @@ func (e *ExternalExecutor) runAmule(ctx context.Context, t *store.Task) {
 	if err := e.transition(t.ID, "parsing", "downloading"); err != nil {
 		return
 	}
-	e.pollAmule(ctx, t, hash)
+	e.pollAmule(ctx, amuleClient, t, hash)
 }
 
 // pollAmule 轮询 aMule 队列直到完成/失败/取消。
 // 完成判定：percent>=100 且产物出现在浣熊可见的 Incoming 挂载路径
 // （compose 里 amuled 与浣熊共享卷；未配 incoming_path 时按 percent 判定并登记路径）。
-func (e *ExternalExecutor) pollAmule(ctx context.Context, t *store.Task, hash string) {
+func (e *ExternalExecutor) pollAmule(ctx context.Context, amuleClient AmuleClient, t *store.Task, hash string) {
 	ticker := time.NewTicker(e.pollI)
 	defer ticker.Stop()
 	queryErrs := 0
@@ -403,7 +410,7 @@ func (e *ExternalExecutor) pollAmule(ctx context.Context, t *store.Task, hash st
 				return
 			}
 		}
-		downloads, err := e.amule.Downloads(ctx)
+		downloads, err := amuleClient.Downloads(ctx)
 		if err != nil {
 			// aMule 短暂不可用不立即失败：连续失败到 max_attempts 次再判失败（同 pollQB）
 			queryErrs++
@@ -440,7 +447,11 @@ func (e *ExternalExecutor) pollAmule(ctx context.Context, t *store.Task, hash st
 			name := firstNonEmptyStr(cur.Name, t.Title)
 			// savePath 传 Incoming 目录本身：finish 按「目录存在与否」决定登记
 			// 目录还是目录+文件名，这里不预拼（避免双重拼接）。
-			e.finish(t, e.amuleIncoming, name, cur.Size)
+			var incoming string
+			if e.amuleIncoming != nil {
+				incoming = e.amuleIncoming()
+			}
+			e.finish(t, incoming, name, cur.Size)
 			return
 		}
 	}
