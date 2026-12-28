@@ -81,7 +81,6 @@ func New(cfg *config.Config, st *store.Store, logger *logx.Logger) (*Server, err
 	s.setupConfig()
 	s.setupCredentials()
 	s.setupQRLogin()
-	s.setupWeChatQRLogin()
 	s.setupFiles()
 	s.setupSubscriptions()
 	s.setupLive()

@@ -23,7 +23,6 @@ export const CONTENT_PLATFORMS = [
   'netease',
   'zhihu',
   'douyu',
-  'wechat',
   'yuanbao',
 ] as const
 

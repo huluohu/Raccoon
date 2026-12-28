@@ -280,19 +280,6 @@ export const api = {
       body: JSON.stringify({ qrcode_key: qrcodeKey }),
     }),
 
-  // ---- 视频号扫码登录（OAuth 扫码协议；码图由后端拉取直出 dataURL）----
-  wechatQrStart: () =>
-    request<{ data: { uuid: string; image: string; expires_in: number } }>(
-      '/credentials/wechat/qrcode/start',
-      { method: 'POST', body: '{}' },
-    ),
-  wechatQrPoll: (uuid: string) =>
-    request<{
-      data: { status: 'waiting_scan' | 'scanned' | 'success' | 'expired' | 'unknown'; message: string }
-    }>('/credentials/wechat/qrcode/poll', {
-      method: 'POST',
-      body: JSON.stringify({ uuid }),
-    }),
 
   // ---- 媒体库（docs/04 §2.8）----
   listFiles: (params: Record<string, string> = {}) => {

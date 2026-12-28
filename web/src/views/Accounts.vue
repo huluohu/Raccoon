@@ -18,7 +18,6 @@ import REmpty from '@/components/base/REmpty.vue'
 import DetailDrawer from '@/components/base/DetailDrawer.vue'
 import CredentialList from '@/components/conn/CredentialList.vue'
 import BiliQrLogin from '@/components/conn/BiliQrLogin.vue'
-import WeChatQrLogin from '@/components/conn/WeChatQrLogin.vue'
 
 const toast = useToastStore()
 
@@ -205,7 +204,6 @@ onMounted(load)
     >
       <template #actions>
         <BiliQrLogin @done="load" />
-        <WeChatQrLogin @done="load" />
         <!-- 空态时隐藏：空态卡自带同名 CTA，两个同功能按钮不同屏（同直播页裁决） -->
         <RButton v-if="contentCreds.length > 0" variant="accent" @click="resetForm">添加平台凭证</RButton>
       </template>

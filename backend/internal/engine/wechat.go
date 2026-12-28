@@ -62,8 +62,7 @@ func (w *WeChatEngine) Resolve(ctx context.Context, rawURL string, opts ResolveO
 
 	// 2. 分享链接：元数据匿名可取；配置了元宝登录态则进一步解析视频直链。
 	if resolve.IsWeChatShareURL(rawURL) {
-		res, err := resolve.ResolveWeChatChannelsWithCookie(ctx, rawURL,
-			readCookieHeader(opts.Cookies), proxyClient(opts.Proxy))
+		res, err := resolve.ResolveWeChatChannels(ctx, rawURL, proxyClient(opts.Proxy))
 		if err != nil {
 			return nil, resolveEngineErr(err, "视频号")
 		}
@@ -87,7 +86,7 @@ func (w *WeChatEngine) Resolve(ctx context.Context, rawURL string, opts ResolveO
 }
 
 // readCookieHeader 读临时 Netscape cookie 文件内容，转为一行 Cookie 头
-// （平台账号页配置的视频号凭据，分享链接元数据请求会携带）。
+//（元宝凭据临时文件由任务层 writeCookieFile 落盘，同格式）。
 func readCookieHeader(path string) string {
 	if path == "" {
 		return ""
