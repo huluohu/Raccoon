@@ -74,7 +74,7 @@ RUN set -e; \
     # apt 的 history/term/dpkg 日志正文里嵌了操作时刻，内容随构建漂移（实测
     # 44 字节级 digest 差异），日志无保留价值，写完即删。
     rm -f /var/log/apt/history.log /var/log/apt/term.log /var/log/dpkg.log; \
-    find / -xdev -newer /tmp/.ts -exec touch -d @946684800 {} + 2>/dev/null || true; \
+    find / -xdev -newer /tmp/.ts -exec touch -h -d @946684800 {} + 2>/dev/null || true; \
     rm -f /tmp/.ts
 
 # 静态 ffmpeg：按目标架构选包（amd64→linux64 / arm64→linuxarm64）
@@ -113,7 +113,7 @@ RUN set -e; \
     mv /tmp/ff/ffmpeg /tmp/ff/ffprobe /usr/local/bin/; \
     rm -rf /tmp/ff /tmp/ff.tar.xz; \
     ffmpeg -version | head -1; \
-    find / -xdev -newer /tmp/.ts -exec touch -d @946684800 {} + 2>/dev/null || true; \
+    find / -xdev -newer /tmp/.ts -exec touch -h -d @946684800 {} + 2>/dev/null || true; \
     rm -f /tmp/.ts
 
 # Python 引擎三个装在同一层：它们互不依赖、且都是几十 MB 级的 pip 包，
@@ -140,7 +140,7 @@ RUN set -e; \
     # 在图片站任务上却挂，2026-10-28 定位）
     pip3 install --no-cache-dir --break-system-packages "PySocks==1.7.1"; \
     python3 -c "import socks; print('PySocks ok')"; \
-    find / -xdev -newer /tmp/.ts -exec touch -d @946684800 {} + 2>/dev/null || true; \
+    find / -xdev -newer /tmp/.ts -exec touch -h -d @946684800 {} + 2>/dev/null || true; \
     rm -f /tmp/.ts
 
 # yt-dlp 固定版本（升级引擎=升级镜像，docs/02 §8）。
@@ -153,7 +153,7 @@ RUN set -e; \
       "https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp"; \
     chmod 0755 /usr/local/bin/yt-dlp; \
     yt-dlp --version; \
-    find / -xdev -newer /tmp/.ts -exec touch -d @946684800 {} + 2>/dev/null || true; \
+    find / -xdev -newer /tmp/.ts -exec touch -h -d @946684800 {} + 2>/dev/null || true; \
     rm -f /tmp/.ts
 
 # JS 运行时（quickjs-ng）：**免登录高画质的必要条件**（2026-10-29 实测）。
@@ -191,7 +191,7 @@ RUN set -e; \
          "https://github.com/quickjs-ng/quickjs/releases/download/v${QUICKJS_VERSION}/${QJS_ASSET}"; \
     chmod 0755 /usr/local/bin/qjs; \
     qjs --version; \
-    find / -xdev -newer /tmp/.ts -exec touch -d @946684800 {} + 2>/dev/null || true; \
+    find / -xdev -newer /tmp/.ts -exec touch -h -d @946684800 {} + 2>/dev/null || true; \
     rm -f /tmp/.ts
 
 # 浣熊本体与 entrypoint 改用 bind mount + RUN 安装，不再用 COPY：COPY 会把
@@ -208,7 +208,7 @@ RUN --mount=type=bind,from=go-build,source=/out/raccoon,target=/mnt/raccoon \
     useradd --system --uid 1000 -g 1000 --create-home --home-dir /data raccoon 2>/dev/null || true; \
     # lastlog/faillog 的记录正文嵌登录时刻，useradd 每次写入都不同；清零即确定。
     truncate -s 0 /var/log/lastlog /var/log/faillog 2>/dev/null || true; \
-    find / -xdev -newer /tmp/.ts -exec touch -d @946684800 {} + 2>/dev/null || true; \
+    find / -xdev -newer /tmp/.ts -exec touch -h -d @946684800 {} + 2>/dev/null || true; \
     rm -f /tmp/.ts
 
 WORKDIR /data
