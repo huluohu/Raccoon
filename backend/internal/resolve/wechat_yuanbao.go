@@ -48,7 +48,7 @@ var ErrYuanbaoNoVideo = errors.New("该链接拿不到视频（可能已删除�
 // yuanbaoAuthErrorCodes 元宝侧表示「未登录/会话过期」的业务错误码
 // （与 sph-download 的失效码表一致，20000 已匿名实测）。
 var yuanbaoAuthErrorCodes = map[string]bool{
-	"20000": true, "401": true, "1001": true, "20036": true,
+	"20000": true, "20001": true, "401": true, "1001": true, "20036": true,
 }
 
 // RequiredYuanbaoCookieFields 元宝登录态必需的 Cookie 字段。
@@ -87,6 +87,24 @@ func cookieFieldValue(cookie, name string) string {
 	return ""
 }
 
+// cookieSummary 诊断摘要：字段数与关键长度（绝不包含值本身）。
+func cookieSummary(cookie string) string {
+	return fmt.Sprintf("%d 个字段共 %d 字符（hy_user %d / hy_token %d）",
+		cookieFieldCount(cookie), len(cookie),
+		len(cookieFieldValue(cookie, "hy_user")), len(cookieFieldValue(cookie, "hy_token")))
+}
+
+// cookieFieldCount 字段计数（诊断日志用，不回传值本身）。
+func cookieFieldCount(cookie string) int {
+	n := 0
+	for _, part := range strings.Split(cookie, ";") {
+		if strings.Contains(strings.TrimSpace(part), "=") {
+			n++
+		}
+	}
+	return n
+}
+
 // ResolveWeChatVideoViaYuanbao 分享链接 → 可直接播放的视频直链。
 // cookie 为元宝登录态（必需）。返回的 URL 有时效，调用方应立即下载。
 func ResolveWeChatVideoViaYuanbao(ctx context.Context, rawURL, cookie string, hc *http.Client) (string, error) {
@@ -116,7 +134,7 @@ func ResolveWeChatVideoViaYuanbao(ctx context.Context, rawURL, cookie string, hc
 		"X-Id":             hyUser,
 		"T-Userid":         hyUser,
 		"Cookie":           cookie,
-	})
+	}, cookieSummary(cookie))
 	if err != nil {
 		return "", err
 	}
@@ -174,7 +192,7 @@ func ResolveWeChatVideoViaYuanbao(ctx context.Context, rawURL, cookie string, hc
 			"Accept":  "application/json, text/plain, */*",
 			"Origin":  weChatPreviewPub,
 			"Referer": referer,
-		})
+		}, cookieSummary(cookie))
 	if err != nil {
 		return "", err
 	}
@@ -227,7 +245,7 @@ func ResolveWeChatVideoViaYuanbao(ctx context.Context, rawURL, cookie string, hc
 // 请求元宝解析接口，回 HTTP 200 + 空 body（风控静默拦截的形态）——加
 // Chrome UA 与 sph-download 行为对齐。非 200 一律带状态码与 body 摘要
 // 报错，让「空应答/风控页/登录跳转」在任务日志里可辨、可对症。
-func postJSON(ctx context.Context, hc *http.Client, endpoint string, payload any, headers map[string]string) ([]byte, error) {
+func postJSON(ctx context.Context, hc *http.Client, endpoint string, payload any, headers map[string]string, cookieDiag string) ([]byte, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -273,7 +291,9 @@ func postJSON(ctx context.Context, hc *http.Client, endpoint string, payload any
 	}
 	// 200 但空 body / HTML 风控页：不是合法 JSON，单独点名。
 	if trimmed == "" {
-		return nil, fmt.Errorf("接口返回空应答（HTTP 200）——大概率被风控拦截：稍后重试、或在平台账号页重新粘贴一次元宝 Cookie 再试")
+		return nil, fmt.Errorf("接口返回空应答（HTTP 200，响应类型 %s）——疑似风控或 Cookie 不被接受；"+
+			"本次发送 %s；请到平台账号页重新粘贴一次**完整** Cookie（F12 → Network → 任意 yuanbao 请求 → 请求头 Cookie 整串）后重试",
+			resp.Header.Get("Content-Type"), cookieDiag)
 	}
 	if strings.HasPrefix(trimmed, "<!DOCTYPE") || strings.HasPrefix(strings.ToLower(trimmed), "<html") {
 		return nil, fmt.Errorf("接口返回 HTML 页而非 JSON（风控/登录页）: %s", snippet)

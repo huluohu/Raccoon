@@ -108,6 +108,13 @@ func (w cookieFileWriter) writeCookieFile(platform, cookieStr string) (string, e
 	if err := os.MkdirAll(w.dir, 0o700); err != nil {
 		return "", err
 	}
+	// F12 复制常带换行（值被行内断开）：换行统一当字段分隔符，\r 直接剥掉
+	// ——否则 Netscape 行内混入裸换行，读回时 Cookie 被静默腰斩（2026-12-29
+	// 元宝通道空应答排查中加的防污闸）。
+	cookieStr = strings.ReplaceAll(cookieStr, "\r", "")
+	if strings.Contains(cookieStr, "\n") {
+		cookieStr = strings.ReplaceAll(cookieStr, "\n", "; ")
+	}
 	domain := cookieDomainFor(platform)
 	expires := time.Now().Add(30 * 24 * time.Hour).Unix()
 	var sb strings.Builder
