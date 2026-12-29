@@ -10,25 +10,23 @@
 
 ## 前置条件
 
-- 浣熊 **v1.0.42 及以上**（远程 MCP 端点与「连接 Muse」入口从这版开始有）；
+- 浣熊 **v1.0.43 及以上**（远程 MCP 端点与「连接 Muse」入口从这版开始有）；
 - 浣熊有公网可达的 HTTPS 地址（Muse 的智能体在 Meta 云端运行，内网地址连不上）。
 
 ## 安装（一次性）
 
-把技能放进 Muse 智能体的自定义技能目录（在 Muse 里让它自己完成即可）：
+先把两样东西备好：连接页 Muse 卡片点「填写参数」填浣熊公网地址；点「连接 Muse」拿到访问令牌（只显示这一次）。然后把**这一句**发给 Muse，它会在自己的云端机器上自己完成克隆、安装和接入——你不需要手动敲任何命令：
+
+> 帮我接入浣熊下载器：从 https://github.com/huluohu/Raccoon.git 浅克隆仓库，把其中的 skills/muse-raccoon 目录安装为你的自定义技能 raccoon-downloader，然后严格按它的 SKILL.md 完成接入。需要浣熊公网地址和 API Key 时直接向我要。
+
+等价的手动命令（在 Muse 的终端里执行效果相同）：
 
 ```bash
-git clone https://github.com/huluohu/Raccoon.git
+git clone --depth 1 https://github.com/huluohu/Raccoon.git
 cp -r Raccoon/skills/muse-raccoon ~/workspace/custom-skills/raccoon-downloader
 ```
 
-然后对 Muse 说一句：
-
-> 帮我用 raccoon-downloader skill 把浣熊接入你
-
-Muse 会按技能里的步骤问你两样东西：浣熊的公网地址，和一枚 API Key——去浣熊
-「连接 → Muse」卡片点「连接 Muse」，把它给出的令牌粘贴过去（令牌只显示一次）。
-之后它会自动验证连接并试列工具。
+装好后对 Muse 说「用 raccoon-downloader skill 把浣熊接入你」走完接入：它会向你要浣熊公网地址和 API Key（把刚才的令牌粘过去），然后自动验证连接、试列六个工具。
 
 ## 使用
 
@@ -38,8 +36,7 @@ Muse 会按技能里的步骤问你两样东西：浣熊的公网地址，和一
 - 「刚才那个下了吗」——按任务号查进度或结果；
 - 「重试一下 / 取消吧」——重试或取消任务。
 
-不想装技能也可以：每次在「连接 Muse」抽屉里复制那句话粘给 Muse，效果相同，
-只是每次都要粘贴。
+不想装技能也可以：在「连接 Muse」抽屉里把那句英文指令粘给 Muse 建连接器、粘贴令牌即可，同样是一次性的。差别是技能把使用纪律（提交即回任务号、轮询节奏、失败原因原样转述、不假装下载完成）常驻进了智能体，不依赖单次对话里 Muse 自觉。
 
 ## 文件说明
 

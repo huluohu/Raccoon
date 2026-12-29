@@ -139,8 +139,14 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
   契约与轮询节奏、汇报纪律（失败原因原样转述、不假装完成、只提交用户给的链接）；
 - `README.md`：用户视角的安装与触发说明。
 
-安装：把目录放进 Muse 智能体的自定义技能目录（`cp -r skills/muse-raccoon
-~/workspace/custom-skills/raccoon-downloader`），再对 Muse 说「帮我用 raccoon-downloader
+安装（一句话让 Muse 自己完成——它的终端和 custom-skills 目录都在它自己的云端 VM 上）：
+
+> 帮我接入浣熊下载器：从 https://github.com/huluohu/Raccoon.git 浅克隆仓库，把其中的
+> skills/muse-raccoon 目录安装为你的自定义技能 raccoon-downloader，然后严格按它的
+> SKILL.md 完成接入。需要浣熊公网地址和 API Key 时直接向我要。
+
+等价手动命令：`git clone --depth 1 … && cp -r Raccoon/skills/muse-raccoon
+~/workspace/custom-skills/raccoon-downloader`，再对 Muse 说「用 raccoon-downloader
 skill 把浣熊接入你」。**改动服务端工具契约时必须同步 `SKILL.md`**（工具表、返回形状、
 取消语义都在里面写死）。
 
