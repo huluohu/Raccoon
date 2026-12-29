@@ -5,6 +5,7 @@ package resolve
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,6 +22,17 @@ func fakeYuanbao(t *testing.T, parseStatus int, parseBody string, feedBody strin
 			_, _ = w.Write([]byte(`{"error":{"code":"20000","message":"未知错误"}}`))
 			return
 		}
+		// 契约锁：scene 必须是 JSON 数字（2026-12-29 真机教训——序列化成
+		// 字符串 "1" 时元宝不报错、静默回空应答，链路「成功」地拿不到东西）。
+		var bodyCheck struct {
+			Scene any `json:"scene"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&bodyCheck)
+		if _, isNum := bodyCheck.Scene.(float64); !isNum {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"code":"scene-type"}}`))
+			return
+		}
 		w.WriteHeader(parseStatus)
 		_, _ = w.Write([]byte(parseBody))
 	})
@@ -29,6 +41,7 @@ func fakeYuanbao(t *testing.T, parseStatus int, parseBody string, feedBody strin
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		w.WriteHeader(http.StatusCreated) // 真机形状：带凭据的预览应答是 201
 		_, _ = w.Write([]byte(feedBody))
 	})
 	ts := httptest.NewServer(mux)

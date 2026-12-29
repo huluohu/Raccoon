@@ -23,6 +23,7 @@ package resolve
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -105,6 +106,41 @@ func cookieFieldCount(cookie string) int {
 	return n
 }
 
+// fingerprintTransport 克隆传输层并施加 Chrome 序 TLS 指纹（保留既有代理）。
+//
+// 为什么必须（2026-12-29 真机对照实验）：Go 默认 TLS ClientHello 在元宝
+// 侧会话鉴权通过后仍被风控「静默丢弃」（HTTP 200 + 空 body），同一把
+// Cookie 用 Python 栈或 Chrome 序密码套件的 Go 请求都能正常拿到
+// playable_url。改密码套件与曲线顺序即改 JA3 指纹，零依赖放行。
+func fingerprintTransport(hc *http.Client) *http.Client {
+	if hc == nil {
+		hc = &http.Client{Timeout: 30 * time.Second}
+	}
+	var base *http.Transport
+	if t, ok := hc.Transport.(*http.Transport); ok && t != nil {
+		base = t.Clone()
+	} else if hc.Transport == nil {
+		def, ok := http.DefaultTransport.(*http.Transport)
+		if !ok {
+			return hc
+		}
+		base = def.Clone()
+	} else {
+		return hc // 自定义传输实现：不动
+	}
+	base.TLSClientConfig = &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		CipherSuites: []uint16{
+			tls.TLS_AES_128_GCM_SHA256, tls.TLS_AES_256_GCM_SHA384, tls.TLS_CHACHA20_POLY1305_SHA256,
+			tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+			tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+			tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305, tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,
+		},
+		CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384},
+	}
+	return &http.Client{Transport: base, Timeout: hc.Timeout}
+}
+
 // ResolveWeChatVideoViaYuanbao 分享链接 → 可直接播放的视频直链。
 // cookie 为元宝登录态（必需）。返回的 URL 有时效，调用方应立即下载。
 func ResolveWeChatVideoViaYuanbao(ctx context.Context, rawURL, cookie string, hc *http.Client) (string, error) {
@@ -115,14 +151,12 @@ func ResolveWeChatVideoViaYuanbao(ctx context.Context, rawURL, cookie string, hc
 	if missing := yuanbaoCookieMissing(cookie); len(missing) > 0 {
 		return "", fmt.Errorf("%w（缺 %s）", YuanbaoAuthExpiredError, strings.Join(missing, "、"))
 	}
-	if hc == nil {
-		hc = &http.Client{Timeout: 30 * time.Second}
-	}
+	hc = fingerprintTransport(hc)
 
 	// ---- 第 1 步：元宝解析，拿临时凭据（token + exportId）----
 	shareURL := "https://weixin.qq.com/sph/" + shortID
 	hyUser := cookieFieldValue(cookie, "hy_user")
-	parseBody := map[string]string{"type": "video_channel_url", "url": shareURL, "scene": "1"}
+	parseBody := map[string]any{"type": "video_channel_url", "url": shareURL, "scene": 1}
 	raw, err := postJSON(ctx, hc, yuanbaoAPIBase+"/api/weixin/get_parse_result", parseBody, map[string]string{
 		"Accept":           "application/json, text/plain, */*",
 		"Origin":           yuanbaoAPIBase,
@@ -286,14 +320,15 @@ func postJSON(ctx context.Context, hc *http.Client, endpoint string, payload any
 		}
 		return nil, fmt.Errorf("%w（HTTP %d: %s）", YuanbaoAuthExpiredError, resp.StatusCode, snippet)
 	}
-	if resp.StatusCode != http.StatusOK {
+	// 2xx 均为成功：预览接口带凭据时回 201（真机实测），200/201 都收。
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, fmt.Errorf("接口返回 HTTP %d: %s", resp.StatusCode, snippet)
 	}
-	// 200 但空 body / HTML 风控页：不是合法 JSON，单独点名。
+	// 2xx 但空 body / HTML 风控页：不是合法 JSON，单独点名。
 	if trimmed == "" {
-		return nil, fmt.Errorf("接口返回空应答（HTTP 200，响应类型 %s）——疑似风控或 Cookie 不被接受；"+
+		return nil, fmt.Errorf("接口返回空应答（HTTP 200，响应类型 %s，端点 %s）——疑似风控或 Cookie 不被接受；"+
 			"本次发送 %s；请到平台账号页重新粘贴一次**完整** Cookie（F12 → Network → 任意 yuanbao 请求 → 请求头 Cookie 整串）后重试",
-			resp.Header.Get("Content-Type"), cookieDiag)
+			resp.Header.Get("Content-Type"), endpoint, cookieDiag)
 	}
 	if strings.HasPrefix(trimmed, "<!DOCTYPE") || strings.HasPrefix(strings.ToLower(trimmed), "<html") {
 		return nil, fmt.Errorf("接口返回 HTML 页而非 JSON（风控/登录页）: %s", snippet)
