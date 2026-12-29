@@ -36,6 +36,10 @@ type Setting struct {
 // Registry 全部设置的定义；新增设置必须五要素齐全（评审门禁）。
 var Registry = []Setting{
 	{Key: "server.addr", Label: "监听地址", Desc: "HTTP 监听地址", Default: ":8530", Effective: Restart, EnvVar: "RACCOON_SERVER_ADDR"},
+	// 公网地址是**部署属性**（这台浣熊从外部访问的地址），不属于任何单一通道：
+	// Muse 等 AI 助手的云端回调、微信 Webhook、快捷指令等都要用它拼绝对地址。
+	// 连接页的 Muse 卡片提供快捷填写入口，写的是同一个键。
+	{Key: "server.public_url", Label: "公网地址", Desc: "浣熊对外可达的公网地址（https://域名[:端口]，须公网可达且证书有效）；AI 助手接入、微信 Webhook 等外部回调场合用它拼绝对地址，留空则相关功能按未配置处理", Default: "", Effective: Immediate},
 	{Key: "storage.data_dir", Label: "数据根目录", Desc: "数据根目录（数据库/配置/凭据/日志；下载文件在 storage.download_dir）", Default: "/data", Effective: Restart, EnvVar: "RACCOON_DATA_DIR"},
 	{Key: "storage.download_dir", Label: "下载目录", Desc: "默认下载目录（绝对路径如 /downloads，或相对数据根；Docker 镜像内由 RACCOON_DOWNLOAD_DIR 锁定为 /downloads）", Default: "downloads", Effective: NextTask, EnvVar: "RACCOON_DOWNLOAD_DIR"},
 	{Key: "storage.naming_rule", Label: "文件命名规则", Desc: "文件命名规则（预留：当前文件名由引擎模板固定为「标题 [ID].扩展名」，修改暂不生效）", Default: "{platform}/{uploader}/{title}.{ext}", Effective: NextTask},
@@ -130,12 +134,9 @@ var Registry = []Setting{
 	{Key: "clawbot.base_url", Label: "ClawBot 接入点", Desc: "扫码授权后服务端下发的专属接入点（勿手改，空=官方默认域）", Default: "", Effective: Immediate},
 	{Key: "clawbot.allowed_users", Label: "ClawBot 允许的发送者", Desc: "允许触发下载的微信用户 ID（形如 xxx@im.wechat，逗号分隔，留空不限制）", Default: "", Effective: Immediate},
 	// ---- Muse（Meta 的 AI 助手，经远程 MCP 端点 /mcp 接入）----
-	// Muse 的智能体在 Meta 云端运行，只能回调公网 HTTPS 地址：这里填用户访问
-	// 浣熊用的公网地址（如 https://raccoon.example.com:98），连接页据此拼出接入
-	// 地址并做连通性自检。留空 = 未配置（卡片提示填写）。
-	{Key: "muse.public_url", Label: "浣熊公网地址", Desc: "AI 助手（Muse 等）云端访问浣熊用的公网地址（https://域名[:端口]，须公网可达且证书有效）", Default: "", Effective: Immediate},
-	// 连接页点「连接 Muse」时自动签发专用 API 令牌并记下 ID；明文只在签发那一次
-	// 返回。断开 = 撤销该令牌并清空此键。由连接页维护，设置页不展示。
+	// 公网地址是全局配置 server.public_url（不挂在 muse 名下）；这里只记连接时
+	// 自动签发的专用令牌 ID。明文只在签发那一次返回。断开 = 撤销该令牌并清空此键。
+	// 由连接页维护，设置页不展示。
 	{Key: "muse.token_id", Label: "Muse 接入令牌", Desc: "连接 Muse 时自动签发的专用令牌 ID（勿手改）", Default: "", Effective: Immediate},
 }
 

@@ -4,8 +4,9 @@ package server
 //
 // Muse（Meta 的个人 AI 助手）通过「自定义连接器 = 远程 MCP 服务器」接入第三方服务：
 // 智能体在 Meta 云端运行，用 Streamable HTTP 回调公网 HTTPS 地址，凭据用 API Key。
+// 公网地址是全局配置 server.public_url（部署属性，不挂在 muse 名下）。
 // 浣熊这边的全部工作 = 让用户拿到三样东西并确认链路通：
-//  1. 接入地址   {muse.public_url}/mcp
+//  1. 接入地址   {server.public_url}/mcp
 //  2. 一句给 Muse 的话（含地址；Muse 会据此引导完成连接器创建）
 //  3. 访问令牌   连接时签发的专用 API Token（读写、永不过期、可随时撤销；明文仅一次）
 //
@@ -51,9 +52,9 @@ const (
 	museTokenExpired = "expired"
 )
 
-// musePublicURL 配置的公网地址（去尾斜杠）。
+// musePublicURL 配置的公网地址（全局部署属性 server.public_url，去尾斜杠）。
 func (s *Server) musePublicURL() string {
-	return strings.TrimRight(strings.TrimSpace(s.cfg.GetString("muse.public_url")), "/")
+	return strings.TrimRight(strings.TrimSpace(s.cfg.GetString("server.public_url")), "/")
 }
 
 // museMCPURL 接入地址 = 公网地址 + /mcp；未配置公网地址时为空。

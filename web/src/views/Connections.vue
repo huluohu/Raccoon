@@ -263,7 +263,8 @@ const CHANNEL_FIELDS: Record<string, { key: string; label: string; sensitive?: b
     { key: 'clawbot.allowed_users', label: '允许的发送者（可选）', placeholder: '逗号分隔的微信用户 ID（形如 xxx@im.wechat），留空不限制' },
   ],
   // Muse：它的智能体在 Meta 云端运行，只能回调公网 HTTPS 地址；接入令牌由「连接 Muse」自动签发。
-  muse: [{ key: 'muse.public_url', label: '浣熊公网地址', placeholder: '如 https://raccoon.example.com:98（须公网可达、证书有效的 HTTPS 地址）' }],
+  // 公网地址是全局部署属性（server.public_url，与设置页「服务」组同键），这里只是快捷填写入口。
+  muse: [{ key: 'server.public_url', label: '浣熊公网地址（全局配置）', placeholder: '如 https://raccoon.example.com:98（须公网可达、证书有效的 HTTPS 地址）' }],
 }
 
 const CHANNEL_TITLES: Record<string, string> = {

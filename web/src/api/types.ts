@@ -274,7 +274,7 @@ export interface MuseStatus {
   /** none = 从未连接；active = 可用；revoked / expired = 已失效（需重新连接）。 */
   token_state: 'none' | 'active' | 'revoked' | 'expired'
   token: { id: string; name: string; scope: number; created_at: number; last_used_at?: number } | null
-  /** 浣熊公网地址（muse.public_url，已去尾斜杠）。 */
+  /** 浣熊公网地址（全局配置 server.public_url，已去尾斜杠）。 */
   public_url: string
   /** 接入地址 = public_url + /mcp；未配置公网地址时为空。 */
   mcp_url: string

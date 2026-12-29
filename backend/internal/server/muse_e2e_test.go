@@ -126,7 +126,7 @@ func TestMuseConnectRequiresUsablePublicURL(t *testing.T) {
 		t.Fatalf("未填公网地址应 400 并提示填写: %d %s", code, raw)
 	}
 	for _, bad := range []string{"http://127.0.0.1:8530", "https://192.168.1.10"} {
-		if err := srv.cfg.Set("muse.public_url", bad); err != nil {
+		if err := srv.cfg.Set("server.public_url", bad); err != nil {
 			t.Fatal(err)
 		}
 		code, raw = sess.post(t, "/api/v1/integrations/muse/connect")
@@ -141,7 +141,7 @@ func TestMuseConnectRequiresUsablePublicURL(t *testing.T) {
 
 func TestMuseConnectUseRotateDisconnect(t *testing.T) {
 	srv, sess := museEnv(t)
-	if err := srv.cfg.Set("muse.public_url", "https://raccoon.example.com:98/"); err != nil {
+	if err := srv.cfg.Set("server.public_url", "https://raccoon.example.com:98/"); err != nil {
 		t.Fatal(err)
 	}
 	st := sess.status(t)
@@ -225,7 +225,7 @@ func TestMuseConnectUseRotateDisconnect(t *testing.T) {
 
 func TestMuseTokenRevokedElsewhereShowsStale(t *testing.T) {
 	srv, sess := museEnv(t)
-	_ = srv.cfg.Set("muse.public_url", "https://raccoon.example.com:98")
+	_ = srv.cfg.Set("server.public_url", "https://raccoon.example.com:98")
 	code, raw, _ := secDoBody(t, http.MethodPost, sess.baseURL+"/api/v1/integrations/muse/connect", "", secOpts{cookie: sess.cookie, csrf: sess.csrf})
 	if code != http.StatusCreated {
 		t.Fatalf("连接应 201: %d", code)
@@ -260,7 +260,7 @@ func TestMuseSelfTestEndpoint(t *testing.T) {
 	oldClient, oldAssess := museProbeClient, museAssessPublic
 	museProbeClient, museAssessPublic = tlsTS.Client(), func(string) (string, string) { return "ok", "" }
 	t.Cleanup(func() { museProbeClient, museAssessPublic = oldClient, oldAssess })
-	_ = srv.cfg.Set("muse.public_url", tlsTS.URL)
+	_ = srv.cfg.Set("server.public_url", tlsTS.URL)
 
 	code, raw, _ = secDoBody(t, http.MethodPost, sess.baseURL+"/api/v1/integrations/muse/test", "", secOpts{cookie: sess.cookie, csrf: sess.csrf})
 	if code != http.StatusOK {
