@@ -457,6 +457,7 @@ export const api = {
   telegramStatus: () => request<{ data: import('./types').TelegramStatus }>('/integrations/telegram/status'),
   wechatStatus: () =>
     request<{ enabled: boolean; appid?: string; webhook_url?: string }>('/integrations/wechat/status'),
+  clawbotStatus: () => request<{ data: import('./types').ClawBotStatus }>('/integrations/clawbot/status'),
 
   // ---- 系统（docs/04 §2.9）----
   queueStats: () => request<import('./types').QueueStats>('/system/queue'),

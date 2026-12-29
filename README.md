@@ -185,6 +185,7 @@ docker compose pull && docker compose up -d   # 升级
 | 平台账号页 | B 站等平台登录态：扫码或粘贴 Cookie，下载自动使用 |
 | `rc` 命令行 | `rc add <链接>` 一条命令投喂，脚本友好 |
 | Telegram Bot | 手机发链接即下载，完成自动通知 |
+| 微信机器人（ClawBot） | 微信里给机器人发一句话，文字中的链接自动入队下载；纯聊天没有链接则自动忽略 |
 | iOS 快捷指令 | Safari 分享菜单一键发送到家里 |
 | AI 助手（MCP） | 接入 Claude 等，对话式管理下载 |
 | 浏览器扩展 | Chrome / Edge，当前页一键发送 |

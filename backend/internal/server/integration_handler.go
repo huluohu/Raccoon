@@ -20,7 +20,9 @@ import (
 	"time"
 
 	"github.com/huluohu/raccoon/internal/amule"
+	"github.com/huluohu/raccoon/internal/clawbot"
 	"github.com/huluohu/raccoon/internal/httpx"
+	"github.com/huluohu/raccoon/internal/linktext"
 	"github.com/huluohu/raccoon/internal/n115"
 	"github.com/huluohu/raccoon/internal/qb"
 	"github.com/huluohu/raccoon/internal/store"
@@ -61,6 +63,12 @@ func (s *Server) setupIntegrations() {
 	s.router.GET("/api/v1/integrations/wechat/webhook", s.handleWeChatVerify)
 	s.router.POST("/api/v1/integrations/wechat/webhook", s.handleWeChatMessage)
 	s.router.GET("/api/v1/integrations/wechat/status", s.requireAuth(s.handleWeChatStatus))
+
+	// ---- ClawBot（微信个人号 Bot / OpenClaw 网关转发）----
+	// 对端是用户自己的网关而非微信服务器：不挂 requireAuth，
+	// 用 clawbot.token 做共享密钥校验（同微信 webhook 豁免登录的先例）。
+	s.router.POST("/api/v1/integrations/clawbot/webhook", s.handleClawBotMessage)
+	s.router.GET("/api/v1/integrations/clawbot/status", s.requireAuth(s.handleClawBotStatus))
 }
 
 // buildQBClient 按配置构造 qB 客户端；未配置返回 nil（相关任务失败，其他功能不受影响）。
@@ -378,6 +386,7 @@ func (s *Server) handleIntegrationStatus(w http.ResponseWriter, r *http.Request)
 		"n115":     map[string]any{"configured": s.cfg.GetString("n115.access_token") != ""},
 		"telegram": map[string]any{"configured": s.tgEnabled()},
 		"wechat":   map[string]any{"configured": strings.TrimSpace(s.cfg.GetString("wechat.token")) != ""},
+		"clawbot":  map[string]any{"configured": strings.TrimSpace(s.cfg.GetString("clawbot.token")) != ""},
 	}
 	// qB 实时探测（超时 5s，失败不影响其他通道）。
 	if c := s.buildQBClient(); c != nil {
@@ -566,6 +575,166 @@ func (s *Server) handleWeChatStatus(w http.ResponseWriter, r *http.Request) erro
 		"enabled":     token != "",
 		"appid":       appid,
 		"webhook_url": "/api/v1/integrations/wechat/webhook",
+	})
+	return nil
+}
+
+// ---- ClawBot（微信个人号 Bot / OpenClaw 网关转发）----
+
+// handleClawBotMessage 接收 ClawBot 转发来的消息文本（POST /api/v1/integrations/clawbot/webhook）。
+//
+// 链路：微信消息 → 用户侧 OpenClaw 网关 → POST 本端点 → 提取链接 →
+// 同一任务队列。铁律：**没有链接就静默忽略**——200 + ignored，绝不报错
+// （转发进来的大量是普通聊天，报错会让网关侧把闲聊当故障）。
+func (s *Server) handleClawBotMessage(w http.ResponseWriter, r *http.Request) error {
+	token := strings.TrimSpace(s.cfg.GetString("clawbot.token"))
+	if !clawbot.VerifyToken(token, clawbot.TokenFromRequest(r)) {
+		http.Error(w, "Forbidden: token verification failed", http.StatusForbidden)
+		return nil
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, 256<<10))
+	if err != nil {
+		return httpx.Validation("读取请求包失败")
+	}
+	payload := clawbot.ParsePayload(body)
+
+	// 发送者白名单（可选）：配置了就按 from 过滤。个人号 Bot 的微信联系人
+	// 都可能被转发进来，白名单是「陌生人触发我磁盘下载」的闸门。
+	allow := s.cfg.GetStringList("clawbot.allowed_users")
+	if len(allow) > 0 && !allowClawBotSender(allow, payload.From) {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
+			"ignored": true,
+			"reason":  "sender_not_allowed",
+			"message": "发送者不在允许名单中，已忽略",
+		})
+		return nil
+	}
+
+	urls := linktext.Extract(payload.Text)
+	if len(urls) == 0 {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
+			"ignored": true,
+			"reason":  "no_link",
+			"message": "未在消息中找到链接，已忽略",
+		})
+		return nil
+	}
+
+	// SSRF 校验：转发的消息文本是外部输入，与微信/TG 通道同一道闸。
+	var items []task.SubmitItem
+	var rejected []map[string]string
+	for _, u := range urls {
+		if err := validateOutboundURL(u); err != nil {
+			rejected = append(rejected, map[string]string{"url": u, "reason": err.Error()})
+			continue
+		}
+		items = append(items, task.SubmitItem{URL: u})
+	}
+	if len(items) == 0 {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
+			"ignored":    false,
+			"accepted":   []any{},
+			"duplicates": []any{},
+			"rejected":   rejected,
+			"message":    "链接均不被允许（防 SSRF），未创建任务",
+		})
+		return nil
+	}
+
+	// 集成通道判重保留（同 Telegram 口径）：网关重试/用户重发同一链接时
+	// 回 duplicates 提示，不是错误。
+	results, err := s.tasks.Submit(items, task.SourceClawBot, "clawbot:"+payload.From)
+	if err != nil {
+		return err
+	}
+
+	type linkRes struct {
+		URL        string `json:"url"`
+		ID         string `json:"id,omitempty"`
+		ExistingID string `json:"existing_id,omitempty"`
+		Reason     string `json:"reason,omitempty"`
+	}
+	var accepted, duplicates []linkRes
+	for _, res := range results {
+		u := ""
+		if res.Task != nil {
+			u = res.Task.URL
+		}
+		switch {
+		case res.Task != nil:
+			accepted = append(accepted, linkRes{URL: u, ID: res.Task.ID})
+		case res.ExistingID != "":
+			duplicates = append(duplicates, linkRes{URL: u, ExistingID: res.ExistingID})
+		default:
+			rejected = append(rejected, map[string]string{"url": u, "reason": "提交失败"})
+		}
+	}
+	if accepted == nil {
+		accepted = []linkRes{}
+	}
+	if duplicates == nil {
+		duplicates = []linkRes{}
+	}
+	if rejected == nil {
+		rejected = []map[string]string{}
+	}
+
+	// message 给 OpenClaw 侧直接转述回微信用，一行说清结果。
+	var sb strings.Builder
+	if len(accepted) > 0 {
+		fmt.Fprintf(&sb, "已入队 %d 个下载任务", len(accepted))
+		for _, a := range accepted {
+			fmt.Fprintf(&sb, "\n✓ %s → %s", a.URL, a.ID)
+		}
+	}
+	if len(duplicates) > 0 {
+		if sb.Len() > 0 {
+			sb.WriteString("\n")
+		}
+		sb.WriteString(fmt.Sprintf("%d 个链接已在队列中，不重复下载", len(duplicates)))
+	}
+	if len(rejected) > 0 {
+		if sb.Len() > 0 {
+			sb.WriteString("\n")
+		}
+		sb.WriteString(fmt.Sprintf("%d 个链接未能入队", len(rejected)))
+	}
+
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"ignored":    false,
+		"accepted":   accepted,
+		"duplicates": duplicates,
+		"rejected":   rejected,
+		"message":    sb.String(),
+	})
+	return nil
+}
+
+// allowClawBotSender 白名单比对：忽略大小写与首尾空白（OpenClaw 侧传的是
+// 微信 ID 还是昵称我们管不着，只按调用方声明值匹配）。
+func allowClawBotSender(allow []string, from string) bool {
+	from = strings.ToLower(strings.TrimSpace(from))
+	if from == "" {
+		return false
+	}
+	for _, a := range allow {
+		if strings.ToLower(strings.TrimSpace(a)) == from {
+			return true
+		}
+	}
+	return false
+}
+
+// handleClawBotStatus 查询 ClawBot 通道状态（GET /api/v1/integrations/clawbot/status）。
+func (s *Server) handleClawBotStatus(w http.ResponseWriter, r *http.Request) error {
+	token := strings.TrimSpace(s.cfg.GetString("clawbot.token"))
+	allow := s.cfg.GetStringList("clawbot.allowed_users")
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"enabled":     token != "",
+		"webhook_url": "/api/v1/integrations/clawbot/webhook",
+		"allowlist":   len(allow),
+		"restricted":  len(allow) > 0,
 	})
 	return nil
 }

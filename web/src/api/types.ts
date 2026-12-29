@@ -262,12 +262,23 @@ export interface IntegrationStatus {
   qb: IntegrationChannelStatus
   n115: IntegrationChannelStatus
   telegram: IntegrationChannelStatus
+  wechat?: IntegrationChannelStatus
+  clawbot?: IntegrationChannelStatus
 }
 
 /** Telegram 通道状态（GET /integrations/telegram/status）。 */
 export interface TelegramStatus {
   enabled: boolean
   allowlist: number
+}
+
+/** ClawBot（微信机器人）通道状态（GET /integrations/clawbot/status）。 */
+export interface ClawBotStatus {
+  enabled: boolean
+  webhook_url: string
+  /** 发送者白名单人数（0 = 不限制）。 */
+  allowlist: number
+  restricted?: boolean
 }
 
 /** 通道测试结果（POST /integrations/{qb,n115}/test）。 */

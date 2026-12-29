@@ -34,6 +34,7 @@ const (
 	SourceWeb          = "web"
 	SourceTelegram     = "telegram"
 	SourceWeChat       = "wechat"
+	SourceClawBot      = "clawbot"
 	SourceAPI          = "api"
 	SourceCLI          = "cli"
 	SourceExtension    = "extension"

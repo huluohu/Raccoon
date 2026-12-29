@@ -10,7 +10,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { api } from '@/api/client'
 import { useToastStore } from '@/stores/toast'
-import type { ConfigItem, Credential, IntegrationChannelStatus, IntegrationStatus, TelegramStatus } from '@/api/types'
+import type { ClawBotStatus, ConfigItem, Credential, IntegrationChannelStatus, IntegrationStatus, TelegramStatus } from '@/api/types'
 import { INTEGRATION_PLATFORMS } from '@/utils/platforms'
 import RButton from '@/components/base/RButton.vue'
 import RInput from '@/components/base/RInput.vue'
@@ -21,6 +21,7 @@ import CredentialList from '@/components/conn/CredentialList.vue'
 import QbTestPanel from '@/components/conn/QbTestPanel.vue'
 import TelegramPanel from '@/components/conn/TelegramPanel.vue'
 import WeChatPanel from '@/components/conn/WeChatPanel.vue'
+import ClawBotPanel from '@/components/conn/ClawBotPanel.vue'
 
 const toast = useToastStore()
 
@@ -87,6 +88,8 @@ const integrationsErr = ref('')
 const tgStatus = ref<TelegramStatus | null>(null)
 /** GET /integrations/wechat/status：微信公众号 Webhook 状态。 */
 const wechatStatus = ref<{ enabled: boolean; appid?: string; webhook_url?: string } | null>(null)
+/** GET /integrations/clawbot/status：ClawBot 微信机器人通道状态。 */
+const clawbotStatus = ref<ClawBotStatus | null>(null)
 /** 正在测试的通道 key。 */
 const testingChannel = ref('')
 /** 测试结果：key → { ok, text }。 */
@@ -152,6 +155,12 @@ async function loadIntegrations() {
   } catch {
     wechatStatus.value = null
   }
+  try {
+    const res = await api.clawbotStatus()
+    clawbotStatus.value = res.data
+  } catch {
+    clawbotStatus.value = null
+  }
 }
 
 // ---- 通道参数表单（参数在「连接」页就地填写；设置页不再放通道组）----
@@ -181,6 +190,10 @@ const CHANNEL_FIELDS: Record<string, { key: string; label: string; sensitive?: b
     { key: 'wechat.appid', label: 'AppID（可选）', placeholder: '公众号 AppID' },
     { key: 'wechat.appsecret', label: 'AppSecret（可选）', sensitive: true, placeholder: '公众号 AppSecret' },
   ],
+  clawbot: [
+    { key: 'clawbot.token', label: '接收令牌', sensitive: true, placeholder: '自定义密钥，OpenClaw 侧 POST 时以 Bearer 头或 ?token= 携带' },
+    { key: 'clawbot.allowed_users', label: '允许的发送者（可选）', placeholder: '逗号分隔的微信 ID/昵称，留空不限制' },
+  ],
 }
 
 const CHANNEL_TITLES: Record<string, string> = {
@@ -188,9 +201,10 @@ const CHANNEL_TITLES: Record<string, string> = {
   n115: '115 网盘参数',
   telegram: 'Telegram 参数',
   wechat: '微信远程下载参数',
+  clawbot: 'ClawBot 微信机器人参数',
 }
 
-const paramsChannel = ref<'qb' | 'n115' | 'telegram' | 'wechat' | null>(null)
+const paramsChannel = ref<'qb' | 'n115' | 'telegram' | 'wechat' | 'clawbot' | null>(null)
 const paramsLoading = ref(false)
 const paramsSaving = ref(false)
 /** 表单值：key → 字符串。敏感项加载时置空（占位提示当前是否已设置）。 */
@@ -200,7 +214,7 @@ const sensitiveSet = ref<Record<string, boolean>>({})
 
 const paramsFields = computed(() => (paramsChannel.value ? CHANNEL_FIELDS[paramsChannel.value] : []))
 
-async function openParams(key: 'qb' | 'n115' | 'telegram' | 'wechat') {
+async function openParams(key: 'qb' | 'n115' | 'telegram' | 'wechat' | 'clawbot') {
   paramsChannel.value = key
   paramsLoading.value = true
   paramsForm.value = {}
@@ -379,7 +393,7 @@ onMounted(() => {
     <PageHeader
       eyebrow="CHANNELS"
       title="连接"
-      sub="与外部系统的集成：qBittorrent / 115 / Telegram · 内容平台的登录态在「平台账号」页"
+      sub="与外部系统的集成：qBittorrent / 115 / Telegram / 微信 / ClawBot · 内容平台的登录态在「平台账号」页"
     >
       <!-- 无「新建凭据」入口（2026-10-24 用户裁决）：集成参数走各通道的
            「填写参数」；内容平台凭据在「平台账号」页。 -->
@@ -390,7 +404,7 @@ onMounted(() => {
       <header class="int-head">
         <div>
           <h2 class="int-title">外部集成</h2>
-          <p class="int-sub">qBittorrent / 115 / Telegram 三条通道的连接状态，实时探测，不假装可用</p>
+          <p class="int-sub">qBittorrent / 115 / Telegram / 微信 / ClawBot 各通道的连接状态，实时探测，不假装可用</p>
         </div>
         <RButton size="sm" variant="ghost" :disabled="integrationsLoading" @click="loadIntegrations">
           {{ integrationsLoading ? '刷新中…' : '刷新状态' }}
@@ -437,6 +451,15 @@ onMounted(() => {
           :loading="integrationsLoading"
           @refresh="loadIntegrations"
           @params="openParams('wechat')"
+        />
+        <!-- ClawBot 微信机器人通道：OpenClaw 网关转发消息文本，提链接入队 -->
+        <ClawBotPanel
+          :enabled="clawbotStatus?.enabled ?? false"
+          :webhook-url="clawbotStatus?.webhook_url ?? '/api/v1/integrations/clawbot/webhook'"
+          :allowlist="clawbotStatus?.allowlist ?? 0"
+          :loading="integrationsLoading"
+          @refresh="loadIntegrations"
+          @params="openParams('clawbot')"
         />
       </ul>
     </section>
