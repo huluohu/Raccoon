@@ -10,7 +10,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { api } from '@/api/client'
 import { useToastStore } from '@/stores/toast'
-import type { ClawBotStatus, ConfigItem, Credential, IntegrationChannelStatus, IntegrationStatus, TelegramStatus } from '@/api/types'
+import type { ClawBotStatus, ConfigItem, Credential, IntegrationChannelStatus, IntegrationStatus, MuseConnectResult, MuseStatus, TelegramStatus } from '@/api/types'
 import { INTEGRATION_PLATFORMS } from '@/utils/platforms'
 import RButton from '@/components/base/RButton.vue'
 import RInput from '@/components/base/RInput.vue'
@@ -23,6 +23,8 @@ import TelegramPanel from '@/components/conn/TelegramPanel.vue'
 import WeChatPanel from '@/components/conn/WeChatPanel.vue'
 import ClawBotPanel from '@/components/conn/ClawBotPanel.vue'
 import ClawBotQrLogin from '@/components/conn/ClawBotQrLogin.vue'
+import MusePanel from '@/components/conn/MusePanel.vue'
+import MuseConnectDrawer from '@/components/conn/MuseConnectDrawer.vue'
 
 const toast = useToastStore()
 
@@ -91,6 +93,12 @@ const tgStatus = ref<TelegramStatus | null>(null)
 const wechatStatus = ref<{ enabled: boolean; appid?: string; webhook_url?: string } | null>(null)
 /** GET /integrations/clawbot/status：ClawBot 微信机器人通道状态。 */
 const clawbotStatus = ref<ClawBotStatus | null>(null)
+/** GET /integrations/muse/status：Muse 连接状态（令牌 + 公网地址评估）。 */
+const museStatus = ref<MuseStatus | null>(null)
+/** 「连接 Muse」抽屉：签发结果里的令牌明文只此一次，关掉抽屉即丢。 */
+const museConnectOpen = ref(false)
+const museConnectResult = ref<MuseConnectResult | null>(null)
+const museConnecting = ref(false)
 /** 扫码授权弹窗引用（面板「扫码授权」按钮触发取码开窗）。 */
 const clawbotQr = ref<InstanceType<typeof ClawBotQrLogin> | null>(null)
 /** 正在测试的通道 key。 */
@@ -164,6 +172,47 @@ async function loadIntegrations() {
   } catch {
     clawbotStatus.value = null
   }
+  try {
+    const res = await api.museStatus()
+    museStatus.value = res.data
+  } catch {
+    museStatus.value = null
+  }
+}
+
+/**
+ * 连接 Muse：服务端签发专用令牌（公网地址不可用时服务端会拒，文案直接转达），
+ * 回执只在这一次带令牌明文——放进抽屉展示，关掉即丢。
+ */
+async function museConnect() {
+  if (museConnecting.value) return
+  museConnecting.value = true
+  try {
+    const res = await api.museConnect()
+    museConnectResult.value = res.data
+    museConnectOpen.value = true
+    await loadIntegrations()
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '连接 Muse 失败')
+  } finally {
+    museConnecting.value = false
+  }
+}
+
+function closeMuseConnect() {
+  museConnectOpen.value = false
+  museConnectResult.value = null
+}
+
+/** 断开 Muse：撤销专用令牌。 */
+async function museDisconnect() {
+  try {
+    await api.museDisconnect()
+    toast.success('已断开 Muse 连接，接入令牌已撤销')
+    await loadIntegrations()
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '断开失败')
+  }
 }
 
 /** ClawBot 扫码授权成功后刷新状态。 */
@@ -213,6 +262,8 @@ const CHANNEL_FIELDS: Record<string, { key: string; label: string; sensitive?: b
   clawbot: [
     { key: 'clawbot.allowed_users', label: '允许的发送者（可选）', placeholder: '逗号分隔的微信用户 ID（形如 xxx@im.wechat），留空不限制' },
   ],
+  // Muse：它的智能体在 Meta 云端运行，只能回调公网 HTTPS 地址；接入令牌由「连接 Muse」自动签发。
+  muse: [{ key: 'muse.public_url', label: '浣熊公网地址', placeholder: '如 https://raccoon.example.com:98（须公网可达、证书有效的 HTTPS 地址）' }],
 }
 
 const CHANNEL_TITLES: Record<string, string> = {
@@ -221,9 +272,10 @@ const CHANNEL_TITLES: Record<string, string> = {
   telegram: 'Telegram 参数',
   wechat: '微信远程下载参数',
   clawbot: 'ClawBot 微信机器人参数',
+  muse: 'Muse 接入参数',
 }
 
-const paramsChannel = ref<'qb' | 'n115' | 'telegram' | 'wechat' | 'clawbot' | null>(null)
+const paramsChannel = ref<'qb' | 'n115' | 'telegram' | 'wechat' | 'clawbot' | 'muse' | null>(null)
 const paramsLoading = ref(false)
 const paramsSaving = ref(false)
 /** 表单值：key → 字符串。敏感项加载时置空（占位提示当前是否已设置）。 */
@@ -233,7 +285,7 @@ const sensitiveSet = ref<Record<string, boolean>>({})
 
 const paramsFields = computed(() => (paramsChannel.value ? CHANNEL_FIELDS[paramsChannel.value] : []))
 
-async function openParams(key: 'qb' | 'n115' | 'telegram' | 'wechat' | 'clawbot') {
+async function openParams(key: 'qb' | 'n115' | 'telegram' | 'wechat' | 'clawbot' | 'muse') {
   paramsChannel.value = key
   paramsLoading.value = true
   paramsForm.value = {}
@@ -412,7 +464,7 @@ onMounted(() => {
     <PageHeader
       eyebrow="CHANNELS"
       title="连接"
-      sub="与外部系统的集成：qBittorrent / 115 / Telegram / 微信 / ClawBot · 内容平台的登录态在「平台账号」页"
+      sub="与外部系统的集成：qBittorrent / 115 / Telegram / 微信 / ClawBot / Muse · 内容平台的登录态在「平台账号」页"
     >
       <!-- 无「新建凭据」入口（2026-10-24 用户裁决）：集成参数走各通道的
            「填写参数」；内容平台凭据在「平台账号」页。 -->
@@ -423,7 +475,7 @@ onMounted(() => {
       <header class="int-head">
         <div>
           <h2 class="int-title">外部集成</h2>
-          <p class="int-sub">qBittorrent / 115 / Telegram / 微信 / ClawBot 各通道的连接状态，实时探测，不假装可用</p>
+          <p class="int-sub">qBittorrent / 115 / Telegram / 微信 / ClawBot / Muse 各通道的连接状态，实时探测，不假装可用</p>
         </div>
         <RButton size="sm" variant="ghost" :disabled="integrationsLoading" @click="loadIntegrations">
           {{ integrationsLoading ? '刷新中…' : '刷新状态' }}
@@ -483,10 +535,27 @@ onMounted(() => {
           @login="clawbotQr?.start()"
           @logout="clawbotLogout"
         />
+        <!-- Muse 通道：远程 MCP 接入，签发专用令牌 + 公网地址评估 + 活动统计 -->
+        <MusePanel
+          :status="museStatus"
+          :loading="integrationsLoading || museConnecting"
+          @refresh="loadIntegrations"
+          @params="openParams('muse')"
+          @connect="museConnect"
+          @disconnect="museDisconnect"
+        />
       </ul>
 
       <!-- 微信 ClawBot 扫码授权弹窗（服务端持有微信长轮询，这里只轻轮询状态） -->
       <ClawBotQrLogin ref="clawbotQr" @done="onClawbotAuthorized" />
+
+      <!-- 连接 Muse 抽屉：接入地址 + 给 Muse 的一句话 + 一次性令牌 + 连通性自检 -->
+      <MuseConnectDrawer
+        :open="museConnectOpen"
+        :result="museConnectResult"
+        :auth-disabled="museStatus?.auth_disabled ?? false"
+        @close="closeMuseConnect"
+      />
     </section>
 
     <p v-if="expiringSoon.length" class="alert">

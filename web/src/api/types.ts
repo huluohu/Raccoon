@@ -264,6 +264,46 @@ export interface IntegrationStatus {
   telegram: IntegrationChannelStatus
   wechat?: IntegrationChannelStatus
   clawbot?: IntegrationChannelStatus
+  muse?: IntegrationChannelStatus
+}
+
+/** Muse 连接状态（GET /integrations/muse/status）。 */
+export interface MuseStatus {
+  /** 专用令牌当前有效。 */
+  connected: boolean
+  /** none = 从未连接；active = 可用；revoked / expired = 已失效（需重新连接）。 */
+  token_state: 'none' | 'active' | 'revoked' | 'expired'
+  token: { id: string; name: string; scope: number; created_at: number; last_used_at?: number } | null
+  /** 浣熊公网地址（muse.public_url，已去尾斜杠）。 */
+  public_url: string
+  /** 接入地址 = public_url + /mcp；未配置公网地址时为空。 */
+  mcp_url: string
+  /**
+   * 公网地址评估：unset = 未填；invalid = 不是合法地址；not_https = Muse 只连 HTTPS；
+   * private = 内网/环回（Muse 云端访问不到）；ok。
+   */
+  public_url_state: 'unset' | 'invalid' | 'not_https' | 'private' | 'ok'
+  public_url_detail: string
+  /** 经 Muse 提交的任务数与最近一次提交（毫秒，0 = 从未）。 */
+  tasks_submitted: number
+  last_submitted_at: number
+  /** 免登录模式开启：公网 MCP 端点对所有人开放。 */
+  auth_disabled: boolean
+}
+
+/** 「连接 Muse」签发结果：令牌明文只此一次返回。 */
+export interface MuseConnectResult {
+  token: string
+  mcp_url: string
+  /** 给 Muse 的一句话（含真实接入地址；Muse 据此引导创建自定义连接器）。 */
+  instruction: string
+}
+
+/** Muse 连通性自检结果（POST /integrations/muse/test）。 */
+export interface MuseTestResult {
+  ok: boolean
+  checks: { key: string; label: string; ok: boolean; detail: string }[]
+  latency_ms: number
 }
 
 /** Telegram 通道状态（GET /integrations/telegram/status）。 */

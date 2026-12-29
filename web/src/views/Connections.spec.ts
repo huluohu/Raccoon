@@ -26,6 +26,10 @@ const mocks = vi.hoisted(() => ({
   clawbotLoginPoll: vi.fn(),
   clawbotLoginVerify: vi.fn(),
   clawbotLogout: vi.fn(),
+  museStatus: vi.fn(),
+  museConnect: vi.fn(),
+  museDisconnect: vi.fn(),
+  museTest: vi.fn(),
   testQB: vi.fn(),
   testN115: vi.fn(),
   getConfig: vi.fn(),
@@ -68,6 +72,33 @@ function btnByText(w: any, text: string) {
   return w.findAll('button').find((b: any) => b.text().includes(text))
 }
 
+/** Muse 通道的默认状态：未连接、未填公网地址。 */
+function makeMuseStatus(over: Record<string, unknown> = {}) {
+  return {
+    connected: false,
+    token_state: 'none',
+    token: null,
+    public_url: '',
+    mcp_url: '',
+    public_url_state: 'unset',
+    public_url_detail: '未填写公网地址',
+    tasks_submitted: 0,
+    last_submitted_at: 0,
+    auth_disabled: false,
+    ...over,
+  }
+}
+
+/** 「连接 Muse」的签发回执：令牌明文只此一次。 */
+function makeMuseConnect() {
+  const mcpUrl = 'https://raccoon.example.com:98/mcp'
+  return {
+    token: 'rc_' + 'k'.repeat(43),
+    mcp_url: mcpUrl,
+    instruction: 'Create a Custom Connector named "Raccoon" for this remote MCP server: ' + mcpUrl,
+  }
+}
+
 beforeEach(() => {
   mocks.listCredentials.mockReset().mockResolvedValue({ items: [] })
   mocks.createCredential.mockReset().mockResolvedValue({ data: makeCred() })
@@ -87,6 +118,9 @@ beforeEach(() => {
     data: { authorized: false, running: false, stale: false, allowlist: 0 },
   })
   mocks.clawbotLogout.mockReset().mockResolvedValue({ ok: true })
+  mocks.museStatus.mockReset().mockResolvedValue({ data: makeMuseStatus() })
+  mocks.museConnect.mockReset().mockResolvedValue({ data: makeMuseConnect() })
+  mocks.museDisconnect.mockReset().mockResolvedValue({ ok: true })
   mocks.testQB.mockReset().mockResolvedValue({ ok: true, version: '4.6.0' })
   mocks.testN115.mockReset().mockResolvedValue({ ok: false })
 })
@@ -174,14 +208,141 @@ describe('Connections 视图', () => {
     await flushPromises()
 
     const cards = w.findAll('.int-card')
-    expect(cards.length).toBe(5)
+    expect(cards.length).toBe(6)
     expect(cards[0].attributes('data-state')).toBe('unconfigured')
     expect(cards[0].text()).toContain('未配置')
     expect(cards[0].text()).toContain('点「填写参数」就地配置后启用')
-    // Telegram / WeChat / ClawBot 没有测试端点：按钮是「刷新状态」而不是「测试连接」
+    // Telegram / WeChat / ClawBot / Muse 没有测试端点：按钮是「刷新状态」而不是「测试连接」
     expect(cards[2].text()).toContain('刷新状态')
     expect(cards[3].text()).toContain('刷新状态')
     expect(cards[4].text()).toContain('刷新状态')
+    expect(cards[5].text()).toContain('刷新状态')
+  })
+
+  // ---- Muse 通道：令牌 + 公网地址两件事都成立才算「已连接」 ----
+
+  it('Muse 未连接且未填公网地址：如实显示并指引先填地址', async () => {
+    const w = mountConn()
+    await flushPromises()
+
+    const card = w.findAll('.int-card')[5]
+    expect(card.attributes('data-state')).toBe('unconfigured')
+    expect(card.text()).toContain('未连接')
+    expect(card.text()).toContain('先点「填写参数」填浣熊的公网地址')
+    expect(card.text()).toContain('连接 Muse')
+    expect(card.text()).not.toContain('断开连接')
+  })
+
+  it('Muse 已连接且公网地址可用：显示已连接、地址与活动', async () => {
+    mocks.museStatus.mockResolvedValueOnce({
+      data: makeMuseStatus({
+        connected: true,
+        token_state: 'active',
+        token: { id: 'tok_1', name: 'Muse', scope: 3, created_at: Date.now() - 86_400_000, last_used_at: Date.now() - 120_000 },
+        public_url: 'https://raccoon.example.com:98',
+        mcp_url: 'https://raccoon.example.com:98/mcp',
+        public_url_state: 'ok',
+        public_url_detail: '',
+        tasks_submitted: 3,
+        last_submitted_at: Date.now() - 120_000,
+      }),
+    })
+    const w = mountConn()
+    await flushPromises()
+
+    const card = w.findAll('.int-card')[5]
+    expect(card.attributes('data-state')).toBe('ok')
+    expect(card.text()).toContain('已连接')
+    expect(card.text()).toContain('https://raccoon.example.com:98')
+    expect(card.text()).toContain('2 分钟前')
+    expect(card.text()).toContain('已提交 3 个任务')
+    expect(card.text()).toContain('重新连接')
+    expect(card.text()).toContain('断开连接')
+  })
+
+  it('Muse 已连接但公网地址不可用：如实显示「地址不可用」，不说成可用', async () => {
+    mocks.museStatus.mockResolvedValueOnce({
+      data: makeMuseStatus({
+        connected: true,
+        token_state: 'active',
+        token: { id: 'tok_1', name: 'Muse', scope: 3, created_at: 1 },
+        public_url: 'https://192.168.1.10:98',
+        mcp_url: 'https://192.168.1.10:98/mcp',
+        public_url_state: 'private',
+        public_url_detail: '不是公网地址：内网——Muse 的云端访问不到',
+      }),
+    })
+    const w = mountConn()
+    await flushPromises()
+
+    const card = w.findAll('.int-card')[5]
+    expect(card.attributes('data-state')).toBe('bad')
+    expect(card.text()).toContain('地址不可用')
+    expect(card.text()).toContain('Muse 的云端访问不到')
+  })
+
+  it('Muse 令牌被撤销：提示令牌已失效，而不是回到「未连接」', async () => {
+    mocks.museStatus.mockResolvedValueOnce({
+      data: makeMuseStatus({ token_state: 'revoked', token: { id: 'tok_1', name: 'Muse', scope: 3, created_at: 1 } }),
+    })
+    const w = mountConn()
+    await flushPromises()
+
+    const card = w.findAll('.int-card')[5]
+    expect(card.attributes('data-state')).toBe('bad')
+    expect(card.text()).toContain('令牌已失效')
+    expect(card.text()).toContain('连接 Muse')
+  })
+
+  it('点「连接 Muse」：签发后打开抽屉，展示一次性令牌、接入地址与给 Muse 的话', async () => {
+    const w = mountConn()
+    await flushPromises()
+
+    await w.findAll('.int-card')[5].findAll('button').find((b: any) => b.text().includes('连接 Muse'))!.trigger('click')
+    await flushPromises()
+
+    expect(mocks.museConnect).toHaveBeenCalledTimes(1)
+    const drawer = w.find('.stub-drawer')
+    expect(drawer.exists()).toBe(true)
+    expect(drawer.find('.stub-drawer-title').text()).toBe('连接 Muse')
+    const text = drawer.text()
+    expect(text).toContain('rc_' + 'k'.repeat(43))
+    expect(text).toContain('https://raccoon.example.com:98/mcp')
+    expect(text).toContain('Create a Custom Connector')
+    expect(text).toContain('测试连接')
+  })
+
+  it('Muse 连接被服务端拒绝（公网地址不可用）：转达原因，不开抽屉', async () => {
+    mocks.museConnect.mockRejectedValueOnce(new Error('先在「填写参数」里填好浣熊公网地址：未填写公网地址'))
+    const w = mountConn()
+    await flushPromises()
+
+    await w.findAll('.int-card')[5].findAll('button').find((b: any) => b.text().includes('连接 Muse'))!.trigger('click')
+    await flushPromises()
+
+    expect(mocks.museConnect).toHaveBeenCalled()
+    expect(w.find('.stub-drawer').exists()).toBe(false)
+  })
+
+  it('断开 Muse 连接：撤销令牌并刷新状态', async () => {
+    mocks.museStatus.mockResolvedValueOnce({
+      data: makeMuseStatus({
+        connected: true,
+        token_state: 'active',
+        token: { id: 'tok_1', name: 'Muse', scope: 3, created_at: 1 },
+        public_url: 'https://raccoon.example.com:98',
+        mcp_url: 'https://raccoon.example.com:98/mcp',
+        public_url_state: 'ok',
+        public_url_detail: '',
+      }),
+    })
+    const w = mountConn()
+    await flushPromises()
+
+    await w.findAll('.int-card')[5].findAll('button').find((b: any) => b.text().includes('断开连接'))!.trigger('click')
+    await flushPromises()
+
+    expect(mocks.museDisconnect).toHaveBeenCalledTimes(1)
   })
 
   it('ClawBot 授权并运行时显示「运行中」，可解除授权', async () => {

@@ -472,6 +472,13 @@ export const api = {
     }),
   clawbotLogout: () => request<{ ok: boolean }>('/integrations/clawbot/logout', { method: 'POST' }),
 
+  // ---- Muse 连接（Meta AI 助手经远程 MCP 端点 /mcp 接入，docs/16「远程 MCP」）----
+  museStatus: () => request<{ data: import('./types').MuseStatus }>('/integrations/muse/status'),
+  museConnect: () =>
+    request<{ data: import('./types').MuseConnectResult }>('/integrations/muse/connect', { method: 'POST' }),
+  museDisconnect: () => request<{ ok: boolean }>('/integrations/muse/disconnect', { method: 'POST' }),
+  museTest: () => request<{ data: import('./types').MuseTestResult }>('/integrations/muse/test', { method: 'POST' }),
+
   // ---- 系统（docs/04 §2.9）----
   queueStats: () => request<import('./types').QueueStats>('/system/queue'),
   restartService: () =>
