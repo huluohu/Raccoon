@@ -42,26 +42,33 @@ FROM debian:bookworm-slim
 # 引擎各装各的层：以前 apt + ffmpeg + 三个 pip 挤在同一个 RUN 里，
 # 升级任何一个引擎都会让整层失效 → 每次发版都重下几百 MB。
 #
-# 层确定性（2026-12-29，1.0.43→1.0.44 Registry 逐层对比后补）：
-# 层 tar 记录每个文件的 mtime——apt/pip/curl 产生的新文件 mtime 是构建时刻，
-# 即使内容逐字节相同，层 digest 也每次不同。实测一次更新用户拉了 ~211MB：
-# apt 42MB + ffmpeg 142MB + pip 17.7MB + yt-dlp 2.8MB + quickjs 1.1MB 全部
-# 「同尺寸不同 digest」。对策：
-#   1. 每个装完东西的 RUN 结尾把 mtime 归一到固定 epoch（touch -d @946684800）；
-#   2. PYTHONDONTWRITEBYTECODE=1：pip/py3compile 不写 .pyc（它 mtime 同样是
-#      安装时刻），层更小且确定；运行时 CPython 现场编译进内存，无感。
+# 层确定性（2026-12-29，Registry 逐层对比 + 解包 45/46 两版小层逐字段 diff 后定案）。
+# 两个独立的非确定性来源，光 touch 文件不够：
+#   ① 层 tar 记录每个文件的 mtime——apt/pip/curl 产生的新文件 mtime 是构建时刻，
+#      即使内容逐字节相同，层 digest 也每次不同。实测一次更新用户拉 ~211MB：
+#      apt 42MB + ffmpeg 142MB + pip 17.7MB + yt-dlp 2.8MB + quickjs 1.1MB 全部
+#      「同尺寸不同 digest」。
+#   ② 层 diff 里还包含「被写入的目录」自己的条目（overlayfs：往目录里加文件会
+#      改目录 mtime → 目录 inode 进上层）——解包 45/46 的 COPY 层实测，usr/local/bin
+#      目录条目的 mtime 每次都不同。所以 touch 文件没用，目录也要归一。
+# 通用解法 = 时间戳标记文件：RUN 开头 touch /tmp/.ts（mtime=当下），结尾
+# `find / -xdev -newer /tmp/.ts` 只找出本 RUN 真正动过的文件和目录（新文件/
+# 新目录/被改写的 dpkg 数据库等，mtime 都晚于标记；deb/基础镜像自带的上游
+# 稳定 mtime 早于标记，不会误伤——误伤会把基础层整份复制进本层 diff，v1.0.45
+# 的全盘 touch 就是这么把 apt 层从 42MB 撑到 70.7MB 的），统一归一到 epoch。
+# PYTHONDONTWRITEBYTECODE=1：pip/py3compile 不写 .pyc（mtime 同样是安装时刻），
+# 层更小且确定；运行时 CPython 现场编译进内存，无感。
 # 层内容字节级一致 → digest 相同 → Registry 直接复用，用户 pull 跳过该层。
 ENV PYTHONDONTWRITEBYTECODE=1
-# touch 范围必须只覆盖「本层自己产生/改写的动态文件」（dpkg 数据库、apt 日志、
-# ldconfig 缓存、update-ca-certificates 生成的证书束）——deb 解出来的文件自带
-# Debian 构建时的稳定 mtime，本来就不漂移。不能全盘 find / ：会把基础镜像的
-# 文件改 mtime，整份基础层被复制进本层 diff（v1.0.45 实测 42→70.7MB，+27MB
-# 恰为基础层压缩体积）。
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl tzdata python3 python3-pip tar xz-utils gosu amule-utils \
-    && rm -rf /var/lib/apt/lists/* \
-    && ( find /var/log /var/lib/dpkg /var/cache /run /etc/ld.so.cache /etc/ssl/certs \
-              -exec touch -d @946684800 {} + 2>/dev/null || true )
+# set -e：除 find（|| true 豁免）外任何一步失败立即中止；rm 清理标记永远执行。
+RUN set -e; \
+    touch /tmp/.ts; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      ca-certificates curl tzdata python3 python3-pip tar xz-utils gosu amule-utils; \
+    rm -rf /var/lib/apt/lists/*; \
+    find / -xdev -newer /tmp/.ts -exec touch -d @946684800 {} + 2>/dev/null || true; \
+    rm -f /tmp/.ts
 
 # 静态 ffmpeg：按目标架构选包（amd64→linux64 / arm64→linuxarm64）
 # ffmpeg 用 yt-dlp 社区的静态构建而非 Debian 包（2026-10-25 瘦身）：
@@ -79,25 +86,28 @@ ARG TARGETARCH
 # = 升级镜像」节奏一致；新资产名从 release 页或 API 查）。
 ARG FFMPEG_TAG=autobuild-2026-12-29-02-25
 ARG FFMPEG_ASSET=ffmpeg-N-131086-gad382e70c0
-RUN case "${TARGETARCH}" in \
+RUN set -e; \
+    touch /tmp/.ts; \
+    case "${TARGETARCH}" in \
          amd64) FF_AR=linux64 ;; \
          arm64) FF_AR=linuxarm64 ;; \
          *) echo "不支持的架构: ${TARGETARCH}"; exit 1 ;; \
-       esac \
-    && ( curl -fsSL --retry 4 --retry-delay 10 --retry-all-errors -o /tmp/ff.tar.xz \
+    esac; \
+    ( curl -fsSL --retry 4 --retry-delay 10 --retry-all-errors -o /tmp/ff.tar.xz \
            "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/${FFMPEG_TAG}/${FFMPEG_ASSET}-${FF_AR}-gpl.tar.xz" \
       || { echo "钉死的 ffmpeg release 已被上游清理，回退 latest"; \
            FF_ASSET_NAME=$(curl -fsSL --retry 4 --retry-delay 10 --retry-all-errors \
                  "https://api.github.com/repos/yt-dlp/FFmpeg-Builds/releases/latest" \
                  | python3 -c "import sys,json;print(next(a['name'] for a in json.load(sys.stdin)['assets'] if a['name'].startswith('ffmpeg-') and a['name'].endswith('-${FF_AR}-gpl.tar.xz')))") \
            && curl -fsSL --retry 4 --retry-delay 10 --retry-all-errors -o /tmp/ff.tar.xz \
-                 "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/${FF_ASSET_NAME}" ; } ) \
-    && mkdir -p /tmp/ff \
-    && tar -xJf /tmp/ff.tar.xz -C /tmp/ff --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' \
-    && mv /tmp/ff/ffmpeg /tmp/ff/ffprobe /usr/local/bin/ \
-    && rm -rf /tmp/ff /tmp/ff.tar.xz \
-    && touch -d @946684800 /usr/local/bin/ffmpeg /usr/local/bin/ffprobe \
-    && ffmpeg -version | head -1
+                 "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/${FF_ASSET_NAME}" ; } ); \
+    mkdir -p /tmp/ff; \
+    tar -xJf /tmp/ff.tar.xz -C /tmp/ff --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe'; \
+    mv /tmp/ff/ffmpeg /tmp/ff/ffprobe /usr/local/bin/; \
+    rm -rf /tmp/ff /tmp/ff.tar.xz; \
+    ffmpeg -version | head -1; \
+    find / -xdev -newer /tmp/.ts -exec touch -d @946684800 {} + 2>/dev/null || true; \
+    rm -f /tmp/.ts
 
 # Python 引擎三个装在同一层：它们互不依赖、且都是几十 MB 级的 pip 包，
 # 合在一起升级任一个版本只会重来这一层（而不是三层链式重跑）。
@@ -110,28 +120,34 @@ RUN case "${TARGETARCH}" in \
 # 没它时 mp4 元数据内嵌会以后处理器告警失败。
 ARG GALLERYDL_VERSION=1.32.17
 ARG CURLCFFI_VERSION=0.16.3
-RUN pip3 install --no-cache-dir --break-system-packages "gallery-dl==${GALLERYDL_VERSION}" \
-    && gallery-dl --version \
-    && pip3 install --no-cache-dir --break-system-packages "curl_cffi==${CURLCFFI_VERSION}" \
-    && python3 -c "import curl_cffi; print('curl_cffi', curl_cffi.__version__)" \
-    && pip3 install --no-cache-dir --break-system-packages "mutagen==1.47.0" \
-    && python3 -c "import mutagen; print('mutagen', mutagen.version_string)" \
+RUN set -e; \
+    touch /tmp/.ts; \
+    pip3 install --no-cache-dir --break-system-packages "gallery-dl==${GALLERYDL_VERSION}"; \
+    gallery-dl --version; \
+    pip3 install --no-cache-dir --break-system-packages "curl_cffi==${CURLCFFI_VERSION}"; \
+    python3 -c "import curl_cffi; print('curl_cffi', curl_cffi.__version__)"; \
+    pip3 install --no-cache-dir --break-system-packages "mutagen==1.47.0"; \
+    python3 -c "import mutagen; print('mutagen', mutagen.version_string)"; \
     # PySocks：gallery-dl 的 socks5 代理要靠它（底层是 requests，没装 PySocks 时
     # 配 socks5:// 会直接 InvalidSchema 失败——同一份 net.proxy 在 yt-dlp 上正常，
     # 在图片站任务上却挂，2026-10-28 定位）
-    && pip3 install --no-cache-dir --break-system-packages "PySocks==1.7.1" \
-    && python3 -c "import socks; print('PySocks ok')" \
-    && find /usr/local/lib/python3* -exec touch -d @946684800 {} +
+    pip3 install --no-cache-dir --break-system-packages "PySocks==1.7.1"; \
+    python3 -c "import socks; print('PySocks ok')"; \
+    find / -xdev -newer /tmp/.ts -exec touch -d @946684800 {} + 2>/dev/null || true; \
+    rm -f /tmp/.ts
 
 # yt-dlp 固定版本（升级引擎=升级镜像，docs/02 §8）。
 # 放在最后：层是链式的，改这一层只会让**它之后**的层失效——
 # yt-dlp 是发版时最常升级的引擎（单文件 3MB、5 秒），放末尾最省。
 ARG YTDLP_VERSION=2026.10.21
-RUN curl -fsSL -o /usr/local/bin/yt-dlp \
-      "https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp" \
-    && touch -d @946684800 /usr/local/bin/yt-dlp \
-    && chmod 0755 /usr/local/bin/yt-dlp \
-    && yt-dlp --version
+RUN set -e; \
+    touch /tmp/.ts; \
+    curl -fsSL -o /usr/local/bin/yt-dlp \
+      "https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp"; \
+    chmod 0755 /usr/local/bin/yt-dlp; \
+    yt-dlp --version; \
+    find / -xdev -newer /tmp/.ts -exec touch -d @946684800 {} + 2>/dev/null || true; \
+    rm -f /tmp/.ts
 
 # JS 运行时（quickjs-ng）：**免登录高画质的必要条件**（2026-10-29 实测）。
 #
@@ -157,22 +173,32 @@ RUN curl -fsSL -o /usr/local/bin/yt-dlp \
 #
 # 放在 yt-dlp 之后：与 yt-dlp 同属「引擎」层，升级任一个都只重跑这一小段。
 ARG QUICKJS_VERSION=0.17.0
-RUN case "${TARGETARCH}" in \
+RUN set -e; \
+    touch /tmp/.ts; \
+    case "${TARGETARCH}" in \
          amd64) QJS_ASSET=qjs-linux-x86_64 ;; \
          arm64) QJS_ASSET=qjs-linux-aarch64 ;; \
          *) echo "不支持的架构: ${TARGETARCH}"; exit 1 ;; \
-       esac \
-    && curl -fsSL -o /usr/local/bin/qjs \
-         "https://github.com/quickjs-ng/quickjs/releases/download/v${QUICKJS_VERSION}/${QJS_ASSET}" \
-    && touch -d @946684800 /usr/local/bin/qjs \
-    && chmod 0755 /usr/local/bin/qjs \
-    && qjs --version
+    esac; \
+    curl -fsSL -o /usr/local/bin/qjs \
+         "https://github.com/quickjs-ng/quickjs/releases/download/v${QUICKJS_VERSION}/${QJS_ASSET}"; \
+    chmod 0755 /usr/local/bin/qjs; \
+    qjs --version; \
+    find / -xdev -newer /tmp/.ts -exec touch -d @946684800 {} + 2>/dev/null || true; \
+    rm -f /tmp/.ts
 
 COPY --from=go-build /out/raccoon /usr/local/bin/raccoon
 COPY backend/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh \
-    && groupadd -g 1000 raccoon || true \
-    && useradd --system --uid 1000 -g 1000 --create-home --home-dir /data raccoon || true
+# 最后一个 RUN 同样用标记文件收口：COPY 写入的文件/目录 mtime 是构建时刻（解包
+# 实测 entrypoint.sh 与 usr/local/bin 目录条目的 mtime 都是构建时刻），useradd
+# 改写的 /etc/passwd 系与新建的 /home 也一样——全部归一，让这个 0MB 层也稳定。
+RUN set -e; \
+    touch /tmp/.ts; \
+    chmod 0755 /usr/local/bin/entrypoint.sh; \
+    groupadd -g 1000 raccoon 2>/dev/null || true; \
+    useradd --system --uid 1000 -g 1000 --create-home --home-dir /data raccoon 2>/dev/null || true; \
+    find / -xdev -newer /tmp/.ts -exec touch -d @946684800 {} + 2>/dev/null || true; \
+    rm -f /tmp/.ts
 
 WORKDIR /data
 # 下载文件独立于数据目录：数据库/凭据/配置（/data）与视频文件（/downloads）分开挂载，
