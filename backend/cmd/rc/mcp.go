@@ -5,18 +5,23 @@
 // docs/01 §5.1）。配置方式与 docs/16 相同：先 rc login，再在 MCP 客户端里
 // 把 `rc mcp` 注册为命令。
 //
-// 协议实现是手写的最小面：initialize / notifications/* / ping / tools/list /
-// tools/call 五个方法即覆盖主流客户端的接入需求，不引 SDK 依赖。
+// 协议核心（信封 / 协商 / 分发）与工具面定义在 internal/mcpserver，与服务端
+// 的远程 MCP 端点（/mcp，Muse 等云端助手用）共用一份；本文件只剩 stdio 传输
+// 与「工具调用转 HTTP API」的后端。不引 SDK 依赖。
 package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
+
+	"github.com/huluohu/raccoon/internal/mcpserver"
 )
 
 // mcpOverrideServer/mcpOverrideToken --server/--token 覆盖（不落盘）。
@@ -24,14 +29,6 @@ var (
 	mcpOverrideServer string
 	mcpOverrideToken  string
 )
-
-// JSON-RPC 信封。
-type rpcMessage struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
-	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params,omitempty"`
-}
 
 func cmdMCP(args []string) error {
 	for i := 0; i < len(args); i++ {
@@ -56,34 +53,31 @@ func cmdMCP(args []string) error {
 	return serveMCP(os.Stdin, os.Stdout, os.Stderr)
 }
 
-// serveMCP 主循环（in/out 显式传入便于测试）。
+// serveMCP 主循环（in/out 显式传入便于测试）：每行一条 JSON-RPC 消息。
 func serveMCP(in io.Reader, out, errW io.Writer) error {
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	enc := json.NewEncoder(out)
+	backend := &rcBackend{}
+	opts := mcpserver.Options{
+		ServerName:    "raccoon",
+		ServerVersion: version,
+		Instructions:  mcpserver.DefaultInstructions,
+	}
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
 			continue
 		}
-		var msg rpcMessage
+		var msg mcpserver.Message
 		if err := json.Unmarshal([]byte(line), &msg); err != nil {
 			// 坏行按 JSON-RPC 规范回 parse error（id=null）。
-			_ = enc.Encode(map[string]any{
-				"jsonrpc": "2.0", "id": nil,
-				"error": map[string]any{"code": -32700, "message": "parse error"},
-			})
+			_ = enc.Encode(mcpserver.ParseError())
 			continue
 		}
-		if msg.ID == nil {
+		resp := mcpserver.Dispatch(context.Background(), &msg, backend, opts)
+		if resp == nil {
 			continue // notification：无需响应
-		}
-		result, rpcErr := handleMCP(msg)
-		resp := map[string]any{"jsonrpc": "2.0", "id": msg.ID}
-		if rpcErr != nil {
-			resp["error"] = rpcErr
-		} else {
-			resp["result"] = result
 		}
 		if err := enc.Encode(resp); err != nil {
 			return err
@@ -92,168 +86,79 @@ func serveMCP(in io.Reader, out, errW io.Writer) error {
 	return sc.Err()
 }
 
-func handleMCP(msg rpcMessage) (any, map[string]any) {
-	switch msg.Method {
-	case "initialize":
-		return map[string]any{
-			"protocolVersion": "2024-11-05",
-			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
-			"serverInfo":      map[string]any{"name": "raccoon", "version": version},
-		}, nil
-	case "ping":
-		return map[string]any{}, nil
-	case "tools/list":
-		return map[string]any{"tools": mcpTools()}, nil
-	case "tools/call":
-		return mcpToolsCall(msg.Params)
-	}
-	return nil, map[string]any{"code": -32601, "message": "method not found: " + msg.Method}
-}
+// rcBackend 工具调用后端：全部转 HTTP API（CLI 同源，不另起业务逻辑）。
+// 参数缺失 / 调用失败按 MCP 语义回 isError 文本（不是协议层错误）。
+type rcBackend struct{}
 
-// mcpToolDesc 工具描述（JSON Schema 的最小面）。
-type mcpToolDesc struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	InputSchema map[string]any `json:"inputSchema"`
-}
-
-func mcpTools() []mcpToolDesc {
-	str := func(desc string) map[string]any {
-		return map[string]any{"type": "string", "description": desc}
-	}
-	obj := func(props map[string]any, required ...string) map[string]any {
-		return map[string]any{"type": "object", "properties": props, "required": required}
-	}
-	return []mcpToolDesc{
-		{
-			Name:        "raccoon_add",
-			Description: "提交下载任务（支持 B站/YouTube/抖音/X 等站点的链接；会员内容需已在「连接」页配置凭据）",
-			InputSchema: obj(map[string]any{
-				"url":        str("要下载的链接"),
-				"quality":    str("清晰度：best/2160p/1440p/1080p/720p/480p/360p/audio（分辨率档位以解析预览给出的为准），留空用默认"),
-				"kind":       str("下载通道：qb（qBittorrent）/ n115（115 网盘离线）/ download（本地下载）；留空=自动（磁力按存储策略，其余本地）"),
-				"convert_to": str("产物格式：mp4 / mp3，留空保持源格式"),
-				"no_preview": map[string]any{"type": "boolean", "description": "跳过解析预览直接入队（默认 false）"},
-			}, "url"),
-		},
-		{
-			Name:        "raccoon_list",
-			Description: "列出最近任务（状态/进度/错误）",
-			InputSchema: obj(map[string]any{
-				"status": str("按状态过滤：waiting/parsing/downloading/post/done/failed/cancelled"),
-				"limit":  map[string]any{"type": "integer", "description": "返回条数（默认 20，上限 100）"},
-			}),
-		},
-		{
-			Name:        "raccoon_status",
-			Description: "查询单个任务详情（含速度/剩余时间/错误与修复建议）",
-			InputSchema: obj(map[string]any{"task_id": str("任务 ID")}, "task_id"),
-		},
-		{
-			Name:        "raccoon_files",
-			Description: "列出任务产物文件（路径/大小/类型）",
-			InputSchema: obj(map[string]any{"task_id": str("任务 ID")}, "task_id"),
-		},
-		{
-			Name:        "raccoon_retry",
-			Description: "重试失败/取消的任务",
-			InputSchema: obj(map[string]any{"task_id": str("任务 ID")}, "task_id"),
-		},
-		{
-			Name:        "raccoon_cancel",
-			Description: "取消进行中的任务",
-			InputSchema: obj(map[string]any{"task_id": str("任务 ID")}, "task_id"),
-		},
-	}
-}
-
-// mcpToolsCall 工具调用分发：全部转 HTTP API（CLI 同源，不另起业务逻辑）。
-func mcpToolsCall(params json.RawMessage) (any, map[string]any) {
-	var p struct {
-		Name      string          `json:"name"`
-		Arguments json.RawMessage `json:"arguments"`
-	}
-	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, map[string]any{"code": -32602, "message": "params 解析失败: " + err.Error()}
-	}
-	var args map[string]any
-	if len(p.Arguments) > 0 {
-		_ = json.Unmarshal(p.Arguments, &args)
-	}
-	argStr := func(k string) string { s, _ := args[k].(string); return s }
+func (rcBackend) CallTool(_ context.Context, name string, rawArgs json.RawMessage) (string, bool) {
+	args := mcpserver.DecodeArgs(rawArgs)
+	taskID := mcpserver.ArgStr(args, "task_id")
 
 	var (
 		method, path string
 		body         any
 		out          any
 	)
-	switch p.Name {
-	case "raccoon_add":
-		item := map[string]any{"url": argStr("url")}
-		if q := argStr("quality"); q != "" {
-			item["quality"] = q
+	switch name {
+	case mcpserver.ToolAdd:
+		item := map[string]any{"url": mcpserver.ArgStr(args, "url")}
+		if v := mcpserver.ArgStr(args, "quality"); v != "" {
+			item["quality"] = v
 		}
-		if c := argStr("convert_to"); c != "" {
-			item["convert_to"] = c
+		if v := mcpserver.ArgStr(args, "convert_to"); v != "" {
+			item["convert_to"] = v
 		}
-		if k := argStr("kind"); k != "" {
-			item["kind"] = k
+		if v := mcpserver.ArgStr(args, "kind"); v != "" {
+			item["kind"] = v
 		}
 		method, path, body = http.MethodPost, "/api/v1/tasks", map[string]any{
 			"items": []any{item}, "preview": false,
 		}
 		out = map[string]any{}
-	case "raccoon_list":
-		limit := 20
-		if n, ok := args["limit"].(float64); ok && n > 0 && n <= 100 {
-			limit = int(n)
+	case mcpserver.ToolList:
+		limit := mcpserver.ArgInt(args, "limit")
+		if limit <= 0 {
+			limit = 20
 		}
-		path = fmt.Sprintf("/api/v1/tasks?limit=%d", limit)
-		if st := argStr("status"); st != "" {
-			path += "&status=" + st
+		if limit > 100 {
+			limit = 100
 		}
-		method = http.MethodGet
+		method, path = http.MethodGet, fmt.Sprintf("/api/v1/tasks?limit=%d", limit)
+		if st := mcpserver.ArgStr(args, "status"); st != "" {
+			path += "&status=" + url.QueryEscape(st)
+		}
 		out = map[string]any{}
-	case "raccoon_status":
-		if argStr("task_id") == "" {
-			return nil, map[string]any{"code": -32602, "message": "task_id 不能为空"}
+	case mcpserver.ToolStatus:
+		if taskID == "" {
+			return "task_id 不能为空", true
 		}
-		method, path = http.MethodGet, "/api/v1/tasks/"+argStr("task_id")
+		method, path = http.MethodGet, "/api/v1/tasks/"+url.PathEscape(taskID)
 		out = map[string]any{}
-	case "raccoon_files":
-		if argStr("task_id") == "" {
-			return nil, map[string]any{"code": -32602, "message": "task_id 不能为空"}
+	case mcpserver.ToolFiles:
+		if taskID == "" {
+			return "task_id 不能为空", true
 		}
-		method, path = http.MethodGet, "/api/v1/tasks/"+argStr("task_id")+"/files"
+		method, path = http.MethodGet, "/api/v1/tasks/"+url.PathEscape(taskID)+"/files"
 		out = map[string]any{}
-	case "raccoon_retry":
-		method, path = http.MethodPost, "/api/v1/tasks/"+argStr("task_id")+"/retry"
-	case "raccoon_cancel":
-		method, path = http.MethodPost, "/api/v1/tasks/"+argStr("task_id")+"/cancel"
+	case mcpserver.ToolRetry:
+		if taskID == "" {
+			return "task_id 不能为空", true
+		}
+		method, path = http.MethodPost, "/api/v1/tasks/"+url.PathEscape(taskID)+"/retry"
+		if k := mcpserver.ArgStr(args, "kind"); k != "" {
+			body = map[string]any{"kind": k}
+		}
+	case mcpserver.ToolCancel:
+		if taskID == "" {
+			return "task_id 不能为空", true
+		}
+		method, path = http.MethodPost, "/api/v1/tasks/"+url.PathEscape(taskID)+"/cancel"
 	default:
-		return nil, map[string]any{"code": -32602, "message": "未知工具: " + p.Name}
+		// Dispatch 已按工具面拦下未知工具名；这里是防御。
+		return "未知工具: " + name, true
 	}
 	if err := call(method, path, body, &out); err != nil {
-		// 工具执行失败按 MCP 语义回 isError 内容（不是协议层错误）。
-		return mcpText("调用失败: "+err.Error(), true), nil
+		return "调用失败: " + err.Error(), true
 	}
-	return mcpJSON(out), nil
-}
-
-// mcpText 纯文本工具结果。
-func mcpText(text string, isErr bool) map[string]any {
-	return map[string]any{
-		"content": []any{map[string]any{"type": "text", "text": text}},
-		"isError": isErr,
-	}
-}
-
-// mcpJSON 把结构化结果序列化成文本内容（MCP 工具结果统一文本通道；
-// 客户端与模型都按 JSON 读）。
-func mcpJSON(v any) map[string]any {
-	raw, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return mcpText(fmt.Sprintf("%v", v), false)
-	}
-	return mcpText(string(raw), false)
+	return mcpserver.JSONText(out), false
 }

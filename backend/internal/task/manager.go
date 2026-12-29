@@ -502,9 +502,10 @@ func (m *Manager) Submit(items []SubmitItem, source, sourceRef string) ([]Submit
 		maxAttempts = 3
 	}
 	// Web 手动提交不判重（2026-12-29 用户裁决「不要乱拦截」：同链接重复
-	// 提交就是想再下一次）。订阅/直播轮询与集成通道保留判重——那是防
-	// 重复下载的功能依赖，不是拦截。
-	dedupe := source != SourceWeb
+	// 提交就是想再下一次）。Muse 同口径：助手推送的每一条都是用户在对话里
+	// 亲手下的指令，不是轮询产物。订阅/直播轮询与其余消息集成通道（TG/微信）保留
+	// 判重——那是防重复下载的功能依赖，不是拦截。
+	dedupe := source != SourceWeb && !FromMuse(source, sourceRef)
 	for _, it := range items {
 		norm := store.NormalizeURL(it.URL)
 		kind := KindDownload

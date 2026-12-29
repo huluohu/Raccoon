@@ -129,6 +129,14 @@ var Registry = []Setting{
 	{Key: "clawbot.bot_token", Label: "ClawBot 授权凭据", Desc: "微信扫码授权后自动保存的 bot_token（勿手改）", Default: "", Effective: Immediate, Sensitive: true},
 	{Key: "clawbot.base_url", Label: "ClawBot 接入点", Desc: "扫码授权后服务端下发的专属接入点（勿手改，空=官方默认域）", Default: "", Effective: Immediate},
 	{Key: "clawbot.allowed_users", Label: "ClawBot 允许的发送者", Desc: "允许触发下载的微信用户 ID（形如 xxx@im.wechat，逗号分隔，留空不限制）", Default: "", Effective: Immediate},
+	// ---- Muse（Meta 的 AI 助手，经远程 MCP 端点 /mcp 接入）----
+	// Muse 的智能体在 Meta 云端运行，只能回调公网 HTTPS 地址：这里填用户访问
+	// 浣熊用的公网地址（如 https://raccoon.example.com:98），连接页据此拼出接入
+	// 地址并做连通性自检。留空 = 未配置（卡片提示填写）。
+	{Key: "muse.public_url", Label: "浣熊公网地址", Desc: "AI 助手（Muse 等）云端访问浣熊用的公网地址（https://域名[:端口]，须公网可达且证书有效）", Default: "", Effective: Immediate},
+	// 连接页点「连接 Muse」时自动签发专用 API 令牌并记下 ID；明文只在签发那一次
+	// 返回。断开 = 撤销该令牌并清空此键。由连接页维护，设置页不展示。
+	{Key: "muse.token_id", Label: "Muse 接入令牌", Desc: "连接 Muse 时自动签发的专用令牌 ID（勿手改）", Default: "", Effective: Immediate},
 }
 
 // Config 是运行期配置快照。锁定项只来自环境变量（docs/06 §4）。

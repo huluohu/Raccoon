@@ -95,34 +95,45 @@ func (s *Server) authenticate(r *http.Request) (*store.User, error) {
 
 // authenticateToken API Token 通道：校验哈希 → 撤销/过期检查 → scope 权限 → 载入用户。
 func (s *Server) authenticateToken(r *http.Request, raw string) (*store.User, error) {
-	if raw == "" {
-		return nil, httpx.Unauthorized("API Token 不能为空")
-	}
-	tok, err := s.store.GetAPITokenByHash(store.HashToken(raw))
+	u, tok, err := s.lookupToken(raw)
 	if err != nil {
-		if errors.Is(err, store.ErrNoSuchToken) {
-			return nil, httpx.Unauthorized("API Token 无效")
-		}
-		return nil, httpx.Internal("API Token 校验失败")
-	}
-	// 撤销即时失效。
-	if tok.Revoked {
-		return nil, httpx.Unauthorized("API Token 已被撤销")
-	}
-	// 过期检查。
-	if tok.ExpiresAt != nil && *tok.ExpiresAt < time.Now().UnixMilli() {
-		return nil, httpx.Unauthorized("API Token 已过期")
+		return nil, err
 	}
 	// scope 检查：读需 read；写需 write；管理域（配置/凭据/订阅/直播/令牌）需 admin。
 	if need := requiredScope(r); tok.Scope&need == 0 {
 		return nil, httpx.Forbidden("API Token 权限不足（需要 scope=" + scopeName(need) + "）")
 	}
 	s.store.TouchToken(tok.ID)
+	return u, nil
+}
+
+// lookupToken 校验令牌明文并载入所属用户：哈希命中 → 未撤销 → 未过期 → 用户存在。
+// 不含 scope 检查、不记使用——远程 MCP 端点在此之上按工具粒度判权限
+// （它的所有调用都是 POST，按 HTTP 方法判会把只读令牌挡在 tools/list 之外）。
+func (s *Server) lookupToken(raw string) (*store.User, *store.APIToken, error) {
+	if raw == "" {
+		return nil, nil, httpx.Unauthorized("API Token 不能为空")
+	}
+	tok, err := s.store.GetAPITokenByHash(store.HashToken(raw))
+	if err != nil {
+		if errors.Is(err, store.ErrNoSuchToken) {
+			return nil, nil, httpx.Unauthorized("API Token 无效")
+		}
+		return nil, nil, httpx.Internal("API Token 校验失败")
+	}
+	// 撤销即时失效。
+	if tok.Revoked {
+		return nil, nil, httpx.Unauthorized("API Token 已被撤销")
+	}
+	// 过期检查。
+	if tok.ExpiresAt != nil && *tok.ExpiresAt < time.Now().UnixMilli() {
+		return nil, nil, httpx.Unauthorized("API Token 已过期")
+	}
 	u, err := s.store.GetUserByID(tok.UserID)
 	if err != nil {
-		return nil, httpx.Unauthorized("Token 所属用户不存在")
+		return nil, nil, httpx.Unauthorized("Token 所属用户不存在")
 	}
-	return u, nil
+	return u, tok, nil
 }
 
 // requiredScope 请求所需 scope。

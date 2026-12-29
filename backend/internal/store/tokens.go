@@ -77,6 +77,16 @@ func (s *Store) GetAPITokenByHash(hash string) (*APIToken, error) {
 	return t, err
 }
 
+// GetAPITokenByID 按 ID 取令牌元信息（连接页 Muse 卡片按保存的 token_id 读状态）。
+func (s *Store) GetAPITokenByID(id string) (*APIToken, error) {
+	t, err := scanToken(s.RO.QueryRow(`SELECT id, user_id, name, scope, expires_at, revoked_at, created_at, last_used_at
+		FROM api_tokens WHERE id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNoSuchToken
+	}
+	return t, err
+}
+
 // CreateAPIToken 落库新令牌（返回 ID；明文由上层生成）。
 func (s *Store) CreateAPIToken(userID, name, tokenHash string, scope int, expiresAt *int64) (*APIToken, error) {
 	now := time.Now().UnixMilli()

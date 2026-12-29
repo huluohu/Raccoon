@@ -396,6 +396,7 @@ func (s *Server) handleIntegrationStatus(w http.ResponseWriter, r *http.Request)
 		"telegram": map[string]any{"configured": s.tgEnabled()},
 		"wechat":   map[string]any{"configured": strings.TrimSpace(s.cfg.GetString("wechat.token")) != ""},
 		"clawbot":  map[string]any{"configured": strings.TrimSpace(s.cfg.GetString("clawbot.bot_token")) != ""},
+		"muse":     map[string]any{"configured": s.museConnected()},
 	}
 	// qB 实时探测（超时 5s，失败不影响其他通道）。
 	if c := s.buildQBClient(); c != nil {

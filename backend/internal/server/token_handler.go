@@ -60,12 +60,10 @@ func (s *Server) handleTokenCreate(w http.ResponseWriter, r *http.Request) error
 	if req.ExpiresIn < 0 {
 		return httpx.Validation("expires_in_hours 不能为负（0 表示永不过期）")
 	}
-	// 生成 32 字节随机明文（base64url）。
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return httpx.Internal("令牌生成失败")
+	raw, err := newTokenPlain()
+	if err != nil {
+		return err
 	}
-	raw := "rc_" + base64.RawURLEncoding.EncodeToString(buf)
 	u := userFrom(r)
 	if u == nil {
 		return httpx.Unauthorized("未登录")
@@ -85,6 +83,16 @@ func (s *Server) handleTokenCreate(w http.ResponseWriter, r *http.Request) error
 		"notice": "令牌明文仅此一次可见，请立即保存",
 	})
 	return nil
+}
+
+// newTokenPlain 生成一枚令牌明文：32 字节随机 + base64url，前缀 rc_（形如 rc_…共 46 字符）。
+// 明文只在签发这一次返回，库里只存 SHA-256 哈希。
+func newTokenPlain() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", httpx.Internal("令牌生成失败")
+	}
+	return "rc_" + base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
 // handleTokenRevoke 撤销令牌（立即失效）。

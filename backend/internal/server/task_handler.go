@@ -165,26 +165,8 @@ func (s *Server) handleTasksCreate(w http.ResponseWriter, r *http.Request) error
 	if len(req.Items) > 50 {
 		return httpx.Validation("单次最多提交 50 个任务")
 	}
-	// SSRF 防护第一层（docs/04 §5）：协议白名单 + 私网/环回拒绝 + 域名解析后复核。
-	for _, it := range req.Items {
-		if err := validateOutboundURL(it.URL); err != nil {
-			return err
-		}
-		// SSRF 防护第二层：重定向逐跳复查（≤5 跳）。
-		//
-		// 入口 URL 是公网地址，不代表链路终点也是——一个 302 就能把服务端
-		// 带到 169.254.169.254（云元数据）或本机管理端口去。
-		// 磁力没有 HTTP 链路（真正去拉种子的是 qB/115），不查重定向。
-		if !engine.IsMagnet(it.URL) && !amule.IsEd2kLink(it.URL) {
-			if err := netguard.CheckRedirectChain(r.Context(), it.URL, netguard.DefaultMaxRedirects); err != nil {
-				return httpx.Validation("链接重定向到不安全地址（防 SSRF）：" + err.Error())
-			}
-		}
-		// 任务级代理也要校验：此前零校验，认证用户可以把代理指向内网/云元数据地址，
-		// 让引擎替他把请求发过去（出站跳板）。私网代理是正当用法，所以只禁链路本地。
-		if err := ValidateProxyURL(it.Proxy); err != nil {
-			return httpx.Validation(err.Error())
-		}
+	if err := validateSubmitItems(r.Context(), req.Items); err != nil {
+		return err
 	}
 	if req.Preview {
 		// preview:true 只解析不入队（多 URL 取第一个预览）。
@@ -195,55 +177,12 @@ func (s *Server) handleTasksCreate(w http.ResponseWriter, r *http.Request) error
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": pv})
 		return nil
 	}
-	// 引擎可用性（任务入队前自检；缺失 503）。
-	//
-	// 只有「本地下载」需要 yt-dlp：走 qB / 115 的任务由**它们**去下载，
-	// 本机不需要引擎。2026-10-30 修：此前无条件要求 yt-dlp 可用，
-	// 于是「种子交给 qB」这种部署（故意不装 yt-dlp 的省资源机器）也提交不了。
-	needEngine := true
-	for _, it := range req.Items {
-		if k, kerr := normalizeSubmitKind(it.Kind); kerr == nil && k != "" && k != task.KindDownload {
-			needEngine = false
-			break
-		}
-		if it.Kind == "" && amule.IsEd2kLink(it.URL) {
-			// ed2k 固定走 aMule 外部通道，不需要本机 yt-dlp。
-			needEngine = false
-			break
-		}
-		if it.Kind == "" && engine.IsMagnet(it.URL) {
-			// 磁力按存储策略可能走 qB/115——但也可能走本地（qB 未配时失败）。
-			// 保守起见仍要求引擎可用。
-			continue
-		}
-	}
-	if needEngine {
-		if err := s.tasks.Engines().YTDLP.Available(); err != nil {
-			return &httpx.Error{HTTP: http.StatusServiceUnavailable, Code: httpx.CodeNoEngine, Message: err.Error()}
-		}
-	}
-	items := make([]task.SubmitItem, 0, len(req.Items))
-	for _, it := range req.Items {
-		if !task.ValidConvertTargets[strings.ToLower(strings.TrimSpace(it.ConvertTo))] && strings.TrimSpace(it.ConvertTo) != "" {
-			return httpx.Validation("convert_to 需为 mp4 / mp3")
-		}
-		kind, err := normalizeSubmitKind(it.Kind)
-		if err != nil {
-			return err
-		}
-		items = append(items, task.SubmitItem{
-			URL:           it.URL,
-			Quality:       it.Quality,
-			SavePath:      it.SavePath,
-			ConvertTo:     it.ConvertTo,
-			Proxy:         it.Proxy,
-			Kind:          kind,
-			PlaylistItems: it.PlaylistItems,
-		})
+	items, err := s.prepareSubmit(req.Items)
+	if err != nil {
+		return err
 	}
 	u := userFrom(r)
-	source := task.SourceWeb
-	results, err := s.tasks.Submit(items, source, userRef(u))
+	results, err := s.tasks.Submit(items, task.SourceWeb, userRef(u))
 	if err != nil {
 		return httpx.Internal("任务创建失败: " + err.Error())
 	}
@@ -262,6 +201,87 @@ func (s *Server) handleTasksCreate(w http.ResponseWriter, r *http.Request) error
 		"conflicts": conflicts,
 	})
 	return nil
+}
+
+// validateSubmitItems 提交入口的两层 SSRF 防护（docs/04 §5），REST 创建与远程 MCP 的
+// raccoon_add 共用——MCP 是同一个任务系统的另一个入口，闸门必须同一道。
+func validateSubmitItems(ctx context.Context, items []submitItemJSON) error {
+	// SSRF 防护第一层：协议白名单 + 私网/环回拒绝 + 域名解析后复核。
+	for _, it := range items {
+		if err := validateOutboundURL(it.URL); err != nil {
+			return err
+		}
+		// SSRF 防护第二层：重定向逐跳复查（≤5 跳）。
+		//
+		// 入口 URL 是公网地址，不代表链路终点也是——一个 302 就能把服务端
+		// 带到 169.254.169.254（云元数据）或本机管理端口去。
+		// 磁力没有 HTTP 链路（真正去拉种子的是 qB/115），不查重定向。
+		if !engine.IsMagnet(it.URL) && !amule.IsEd2kLink(it.URL) {
+			if err := netguard.CheckRedirectChain(ctx, it.URL, netguard.DefaultMaxRedirects); err != nil {
+				return httpx.Validation("链接重定向到不安全地址（防 SSRF）：" + err.Error())
+			}
+		}
+		// 任务级代理也要校验：此前零校验，认证用户可以把代理指向内网/云元数据地址，
+		// 让引擎替他把请求发过去（出站跳板）。私网代理是正当用法，所以只禁链路本地。
+		if err := ValidateProxyURL(it.Proxy); err != nil {
+			return httpx.Validation(err.Error())
+		}
+	}
+	return nil
+}
+
+// prepareSubmit 入队前的引擎可用性自检与字段归一（通道/转码白名单），返回可直接交给
+// Manager.Submit 的条目。调用方须先过 validateSubmitItems。
+func (s *Server) prepareSubmit(items []submitItemJSON) ([]task.SubmitItem, error) {
+	// 引擎可用性（任务入队前自检；缺失 503）。
+	//
+	// 只有「本地下载」需要 yt-dlp：走 qB / 115 的任务由**它们**去下载，
+	// 本机不需要引擎。2026-10-30 修：此前无条件要求 yt-dlp 可用，
+	// 于是「种子交给 qB」这种部署（故意不装 yt-dlp 的省资源机器）也提交不了。
+	if s.tasksNeedEngine(items) {
+		if err := s.tasks.Engines().YTDLP.Available(); err != nil {
+			return nil, &httpx.Error{HTTP: http.StatusServiceUnavailable, Code: httpx.CodeNoEngine, Message: err.Error()}
+		}
+	}
+	out := make([]task.SubmitItem, 0, len(items))
+	for _, it := range items {
+		if !task.ValidConvertTargets[strings.ToLower(strings.TrimSpace(it.ConvertTo))] && strings.TrimSpace(it.ConvertTo) != "" {
+			return nil, httpx.Validation("convert_to 需为 mp4 / mp3")
+		}
+		kind, err := normalizeSubmitKind(it.Kind)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, task.SubmitItem{
+			URL:           it.URL,
+			Quality:       it.Quality,
+			SavePath:      it.SavePath,
+			ConvertTo:     it.ConvertTo,
+			Proxy:         it.Proxy,
+			Kind:          kind,
+			PlaylistItems: it.PlaylistItems,
+		})
+	}
+	return out, nil
+}
+
+// tasksNeedEngine 本批任务里是否有需要本机下载引擎的条目。
+func (s *Server) tasksNeedEngine(items []submitItemJSON) bool {
+	for _, it := range items {
+		if k, kerr := normalizeSubmitKind(it.Kind); kerr == nil && k != "" && k != task.KindDownload {
+			return false
+		}
+		if it.Kind == "" && amule.IsEd2kLink(it.URL) {
+			// ed2k 固定走 aMule 外部通道，不需要本机 yt-dlp。
+			return false
+		}
+		if it.Kind == "" && engine.IsMagnet(it.URL) {
+			// 磁力按存储策略可能走 qB/115——但也可能走本地（qB 未配时失败）。
+			// 保守起见仍要求引擎可用。
+			continue
+		}
+	}
+	return true
 }
 
 // ---- task detail / cancel / retry / delete ----
@@ -320,18 +340,23 @@ func (s *Server) handleTaskRetry(w http.ResponseWriter, r *http.Request) error {
 		err = s.tasks.Retry(id)
 	}
 	if err != nil {
-		var notAllowed *task.ErrRetryNotAllowed
-		if errors.As(err, &notAllowed) {
-			return httpx.Conflict("仅失败、已取消或等待自动重试的任务可以重试")
-		}
-		var notConfigured *task.ErrChannelNotConfigured
-		if errors.As(err, &notConfigured) {
-			return httpx.Conflict(notConfigured.Error())
-		}
-		return taskErrToHTTP(err)
+		return retryErrToHTTP(err)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "status": "waiting"})
 	return nil
+}
+
+// retryErrToHTTP 重试错误 → HTTP 信封（REST 与远程 MCP 的 raccoon_retry 共用）。
+func retryErrToHTTP(err error) error {
+	var notAllowed *task.ErrRetryNotAllowed
+	if errors.As(err, &notAllowed) {
+		return httpx.Conflict("仅失败、已取消或等待自动重试的任务可以重试")
+	}
+	var notConfigured *task.ErrChannelNotConfigured
+	if errors.As(err, &notConfigured) {
+		return httpx.Conflict(notConfigured.Error())
+	}
+	return taskErrToHTTP(err)
 }
 
 // handleTaskSummary 任务详情页一键生成 AI 总结（POST /api/v1/tasks/:id/summary）。

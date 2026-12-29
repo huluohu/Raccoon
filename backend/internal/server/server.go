@@ -96,6 +96,8 @@ func New(cfg *config.Config, st *store.Store, logger *logx.Logger) (*Server, err
 	s.setupNotifications()
 	s.setupTokens()
 	s.setupIntegrations()
+	s.setupMuse()
+	s.setupMCP()
 	s.setupSystem()
 	s.setupStats()
 	s.setupMonitor()

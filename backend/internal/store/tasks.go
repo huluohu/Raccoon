@@ -117,6 +117,20 @@ func (s *Store) GetTask(id string) (*Task, error) {
 	return t, err
 }
 
+// TaskSourceStats 某来源（可再按 source_ref 前缀收窄，如 api + "muse:"）的任务数与
+// 最近一次提交时间（毫秒；无任务为 0）。已软删除的任务不计。
+// 连接页通道卡片据此显示「来自该通道的任务」。
+func (s *Store) TaskSourceStats(source, refPrefix string) (count int64, lastCreatedAt int64, err error) {
+	q := `SELECT COUNT(*), COALESCE(MAX(created_at), 0) FROM tasks WHERE source=? AND deleted_at IS NULL`
+	args := []any{source}
+	if refPrefix != "" {
+		q += ` AND source_ref LIKE ? ESCAPE '\'`
+		args = append(args, escapeLike(refPrefix)+"%")
+	}
+	err = s.RO.QueryRow(q, args...).Scan(&count, &lastCreatedAt)
+	return
+}
+
 const taskSelect = `SELECT t.id, t.parent_id, t.kind, t.source, t.source_ref, t.platform, t.url, t.title, t.thumbnail,
 	t.status, t.wait_reason, t.quality, t.save_path, t.expected_size, t.downloaded_size, t.speed_bps, t.progress,
 	t.resume_supported, t.engine, t.engine_version, t.config_version, t.attempt, t.max_attempts,

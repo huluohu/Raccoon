@@ -4,6 +4,7 @@ package task
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/huluohu/raccoon/internal/engine"
 )
@@ -42,6 +43,19 @@ const (
 	SourceLive         = "live"
 	SourceSystem       = "system"
 )
+
+// MuseSourceRefPrefix Muse（AI 助手经远程 MCP 端点 /mcp）任务的 source_ref 前缀。
+//
+// Muse 任务以 api 来源入队、靠这个前缀归因，不给 tasks.source 的 CHECK 白名单
+// 加新值：改 CHECK 必须重建表，而重建里的 DROP TABLE 在外键开启时会级联清空
+// task_events / task_files 等子表（0018/0020 的既有缺陷，2026-12-29 迁移演练
+// 在真实旧库上抓到）。一个 UI 不展示的来源标签不值得再冒一次这个险。
+const MuseSourceRefPrefix = "muse:"
+
+// FromMuse 任务是否来自 Muse（api 来源 + muse: 前缀的 source_ref）。
+func FromMuse(source, sourceRef string) bool {
+	return source == SourceAPI && strings.HasPrefix(sourceRef, MuseSourceRefPrefix)
+}
 
 // transitions 合法转换表（docs/05 §2）。不在此表中的转换一律拒绝。
 var transitions = map[string]map[string]bool{
