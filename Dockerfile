@@ -58,7 +58,9 @@ RUN case "${TARGETARCH}" in \
          *) echo "不支持的架构: ${TARGETARCH}"; exit 1 ;; \
        esac \
     # 资产名里也带 tag 段（tag=latest → ffmpeg-master-latest-linux64-gpl.tar.xz）
-    && curl -fsSL -o /tmp/ff.tar.xz \
+    # --retry：latest 资产轮换窗口会出现瞬时 404（2026-12-29 v1.0.38 首发
+    # 踩中），重试几次就能熬过轮换；404 在 retry-all-errors 覆盖范围内。
+    && curl -fsSL --retry 4 --retry-delay 10 --retry-all-errors -o /tmp/ff.tar.xz \
       "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/${FFMPEG_TAG}/ffmpeg-master-${FFMPEG_TAG}-${FF_AR}-gpl.tar.xz" \
     && mkdir -p /tmp/ff \
     && tar -xJf /tmp/ff.tar.xz -C /tmp/ff --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' \
