@@ -198,13 +198,45 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | /integrations/status | qB / 115 / Telegram / WeChat 配置态与连通性汇总 |
+| GET | /integrations/status | qB / 115 / aMule / Telegram / WeChat / ClawBot / Muse 配置态与连通性汇总 |
 | POST | /integrations/qb/test | qB 连通性测试 |
+| POST | /integrations/amule/test | aMule EC 连通性测试 |
 | POST | /integrations/n115/test | 115 连通性测试 |
 | GET | /integrations/telegram/status | Telegram bot 状态 |
 | GET | /integrations/wechat/webhook | 微信公众号接入签名校验（返回 echostr） |
 | POST | /integrations/wechat/webhook | 微信公众号消息接收（XML），自动提取视频链接创建任务并被动回复 |
 | GET | /integrations/wechat/status | 微信公众号接入状态与 Webhook 接收地址 |
+| GET | /integrations/clawbot/status | ClawBot 微信机器人（iLink 扫码授权）状态 |
+| POST | /integrations/clawbot/login/start · /login/poll · /login/verify · /logout | ClawBot 扫码授权会话（服务端持有微信 35s 长轮询，前端 2s 轻轮询） |
+| GET | /integrations/muse/status | Muse 连接状态：专用令牌状态、公网地址评估、经 Muse 提交的任务统计 |
+| POST | /integrations/muse/connect | 签发 Muse 专用令牌（读写、永不过期；明文仅此一次）+ 接入地址 + 给 Muse 的一句话；公网地址不可用时 400 |
+| POST | /integrations/muse/disconnect | 撤销专用令牌并清空记录 |
+| POST | /integrations/muse/test | 从服务器自己走公网地址把 `/mcp` 打一遍：地址评估 → 不带令牌 initialize 应 401 → 带临时令牌 initialize 200 → tools/list 计数 |
+
+### 2.12.1 远程 MCP 端点 `mcp`（AI 助手接入，docs/16）
+
+Muse 一类 AI 助手的智能体在厂商云端运行，只能用 Streamable HTTP 回调**公网 HTTPS** 地址，
+用不了本机 stdio（`rc mcp`）。浣熊把同一套工具面（`raccoon_add/list/status/files/retry/cancel`）
+以远程形态提供；协议核心与工具面在 `internal/mcpserver`，与 `rc mcp` 共用一份。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | /mcp（别名 /api/v1/mcp） | JSON-RPC 2.0；单条消息或数组批量；全是 notification 时 202 无应答体 |
+| GET | /mcp | 405（不提供服务器推流，工具都是即时返回） |
+| DELETE | /mcp | 200 `{}`（无状态，会话终止是空操作） |
+
+- **鉴权 = API Token**（连接页「连接 Muse」签发的专用令牌）。认 `Authorization: Bearer <t>` /
+  `Authorization: <t>` / `X-API-Key` / `Api-Key`，以及任一值为合法令牌形态的请求头——
+  Muse 注入 API Key 的请求头名没有公开文档，宽容只在「从哪个头取值」，值仍要哈希命中。
+  缺失/无效 401；日志只记请求头形态，不记值。
+- **权限按工具粒度判**：写工具（add / retry / cancel）需 `write`，读工具需 `read`；`tools/list`
+  只列有权限的工具。不按 HTTP 方法判（MCP 的调用都是 POST）。
+- **与 REST 同一道闸门**：`raccoon_add` 走 `validateSubmitItems`（两层 SSRF）+ `prepareSubmit`
+  （引擎自检 / 通道与转码白名单），进程内直达 `Manager.Submit`，不绕 HTTP。
+- **任务归因**：api 来源 + `source_ref` 前缀 `muse:<令牌ID>`；不判重（用户在对话里亲手下的指令，
+  同 Web 手动提交口径）。不给 `tasks.source` 加新值——改 CHECK 要重建表，而重建里的
+  `DROP TABLE tasks` 在外键开启时会级联清空子表（0018/0020 的既有缺陷，`store.Migrate` 已改为
+  迁移期间关闭外键）。
 
 ### 2.13 用户偏好 `user/preferences`
 

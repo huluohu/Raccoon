@@ -88,6 +88,53 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 | `raccoon_list` | `status?`、`limit?`（默认 20） | 最近任务列表 |
 | `raccoon_status` | `task_id` | 单任务详情（含错误与修复建议） |
 | `raccoon_files` | `task_id` | 产物文件列表 |
-| `raccoon_retry` / `raccoon_cancel` | `task_id` | 重试 / 取消 |
+| `raccoon_retry` | `task_id`、`kind?`（qb / n115 / download，换通道重试） | 重试失败 / 取消的任务 |
+| `raccoon_cancel` | `task_id` | 取消进行中的任务（异步生效：等待中的任务稍后转 cancelled） |
 
 行为约定与上面的 Agent 纪律一致：不猜测可下性、轮询 ≥30s、重试先看错误码。
+
+## 远程 MCP（Streamable HTTP）与 Muse 接入
+
+> `rc mcp` 是 stdio 传输，只适用于**与浣熊同一台机器**的 MCP 客户端。Muse（Meta 的 AI
+> 助手）一类产品的智能体跑在厂商云端，只能用 Streamable HTTP 回调**公网 HTTPS** 地址
+> （内网、本机地址连不上），用不了 stdio。浣熊因此在服务端直接提供远程 MCP 端点，
+> 协议核心与工具面和 `rc mcp` 共用一份（`internal/mcpserver`）。
+
+### 端点
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/mcp`（别名 `/api/v1/mcp`） | JSON-RPC 2.0；单条消息或数组批量；全是 notification 时 202 |
+| GET | `/mcp` | 405（不提供服务器推流） |
+| DELETE | `/mcp` | 200（无状态） |
+
+- 鉴权 = API Token。认 `Authorization: Bearer <t>` / `Authorization: <t>` / `X-API-Key` /
+  `Api-Key`，以及任一值为合法令牌形态的请求头（Muse 注入 API Key 的头名没有公开文档；
+  宽容只在「从哪个头取值」，值仍要哈希命中）。
+- 权限按工具粒度：`raccoon_add/retry/cancel` 需 write，其余需 read；`tools/list` 只列有权限的工具。
+- `raccoon_add` 走与 REST 创建完全相同的闸门（两层 SSRF + 引擎自检/白名单），进程内直达
+  任务系统；任务以 api 来源 + `source_ref` 前缀 `muse:<令牌ID>` 归因，不判重。
+
+### 用户接入步骤（连接页「Muse」卡片）
+
+1. 「填写参数」→ 填**浣熊公网地址**（`https://域名[:端口]`，须公网可达、证书有效；内网 / 非 HTTPS
+   地址服务端会拒）。
+2. 「连接 Muse」→ 签发专用令牌（读写、永不过期、可随时撤销；明文只此一次），抽屉里给出三样
+   东西：接入地址、给 Muse 的一句话（含真实地址）、令牌。
+3. 在 Muse 对话里粘贴那句话（要它为该地址创建 Custom Connector，Transport: Streamable HTTP，
+   Auth: API key），Muse 弹出 API Key 输入框时粘贴令牌。
+4. 抽屉里「测试连接」：从浣熊服务器自己走公网地址把端点打一遍——地址评估 → 不带令牌
+   initialize 应 401 → 带临时令牌 200 → tools/list 计数。替用户先排掉反代 / 证书 / 鉴权头被剥掉的坑。
+
+之后用户对 Muse 说「下载 <链接>」，Muse 调 `raccoon_add` 提交、`raccoon_status` 查进度并把结果
+（含失败原因）转述给用户。Muse 没有入站接口，反馈只能由 Muse 拉取，浣熊不能主动回调。
+
+### 维护备忘
+
+- 协议版本协商：客户端请求 `2024-11-05` / `2025-03-26` / `2025-06-18` 之一则原样回显，否则回
+  `2025-06-18`；`initialize` 结果带 `instructions`（Agent 行为约定）。
+- `GET /integrations/muse/status` 给卡片全部状态：令牌状态（none / active / revoked / expired）、
+  公网地址评估（unset / invalid / not_https / private / ok）、经 Muse 提交的任务数、上次活动。
+- **没做 OAuth 授权服务**（Muse 的自定义连接器也接受 API Key）。解锁条件：Muse 实测对自定义
+  连接器强制 OAuth——届时追加 RFC 9728 / 8414 / 7591 + PKCE 同意页。
+- Muse 的 Custom Connector 创建是对话驱动的，浣熊无法替用户完成；桌面端没有可预填的本地配置文件。
