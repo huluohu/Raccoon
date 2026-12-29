@@ -129,6 +129,21 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 之后用户对 Muse 说「下载 <链接>」，Muse 调 `raccoon_add` 提交、`raccoon_status` 查进度并把结果
 （含失败原因）转述给用户。Muse 没有入站接口，反馈只能由 Muse 拉取，浣熊不能主动回调。
 
+### Muse 技能（`skills/muse-raccoon/`）
+
+不想每次粘贴接入指令，可以把接入方式装成 Muse 的**技能**（形态照 muse-wechat-ilink-skill
+验证过的约定）：
+
+- `skill.yaml`：技能元数据（name / title / description / category / include_in_prompt）；
+- `SKILL.md`：智能体视角的英文指令——引导创建连接器 + 粘贴 API Key 的 bootstrap、六个工具的
+  契约与轮询节奏、汇报纪律（失败原因原样转述、不假装完成、只提交用户给的链接）；
+- `README.md`：用户视角的安装与触发说明。
+
+安装：把目录放进 Muse 智能体的自定义技能目录（`cp -r skills/muse-raccoon
+~/workspace/custom-skills/raccoon-downloader`），再对 Muse 说「帮我用 raccoon-downloader
+skill 把浣熊接入你」。**改动服务端工具契约时必须同步 `SKILL.md`**（工具表、返回形状、
+取消语义都在里面写死）。
+
 ### 维护备忘
 
 - 协议版本协商：客户端请求 `2024-11-05` / `2025-03-26` / `2025-06-18` 之一则原样回显，否则回

@@ -1,0 +1,5 @@
+name: "raccoon-downloader"
+title: "Raccoon Downloader"
+description: "Connect Muse to a self-hosted Raccoon downloader over a remote MCP connector: submit links, poll progress, fetch results, retry or cancel — with honest error reporting."
+category: "Work and knowledge"
+include_in_prompt: false

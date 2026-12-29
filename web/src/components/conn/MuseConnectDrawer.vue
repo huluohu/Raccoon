@@ -116,6 +116,7 @@ function close() {
       <p class="muse-foot">
         Muse 的智能体在 Meta 云端运行，只能访问公网 HTTPS 地址；内网或本机地址连不上。
         <span v-if="authDisabled">当前是免登录模式：任何知道地址的人都能提交任务，只应在隔离网络这样做。</span>
+        也可以把仓库自带的 Muse 技能装给它（skills/muse-raccoon），装好一次长期生效。
       </p>
     </div>
   </DetailDrawer>
