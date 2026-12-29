@@ -75,8 +75,10 @@ RUN set -e; \
     # 镜像站同步每次都变），内容必然逐次漂移；运行期用不到 apt，直接删。
     rm -f /var/cache/apt/pkgcache.bin /var/cache/apt/srcpkgcache.bin; \
     # apt 的 history/term/dpkg 日志正文里嵌了操作时刻，内容随构建漂移（实测
-    # 44 字节级 digest 差异），日志无保留价值，写完即删。
+    # 44 字节级 digest 差异），日志无保留价值，写完即删。aux-cache 同理（ldconfig
+    # 缓存的二进制里嵌运行时刻，解包实测），alternatives.log 也是文本时刻日志。
     rm -f /var/log/apt/history.log /var/log/apt/term.log /var/log/dpkg.log; \
+    rm -f /var/log/alternatives.log /var/cache/ldconfig/aux-cache; \
     find / -xdev -newer /tmp/.ts -exec touch -h -d @946684800 {} + 2>/dev/null || true; \
     rm -f /tmp/.ts
 
@@ -143,6 +145,10 @@ RUN set -e; \
     # 在图片站任务上却挂，2026-10-28 定位）
     pip3 install --no-cache-dir --break-system-packages "PySocks==1.7.1"; \
     python3 -c "import socks; print('PySocks ok')"; \
+    # 兜底清理 pyc：pyc 头里嵌「源 .py 的 mtime」，pip 解包行为让该值随构建漂移，
+    # 触碰文件时间救不了已编译进头里的值——PIP_NO_COMPILE 拦截生成，这里再兜底
+    # 删除任何残余，保证层内无不确定性载体。
+    find /usr/local/lib/python3.11 -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true; \
     find / -xdev -newer /tmp/.ts -exec touch -h -d @946684800 {} + 2>/dev/null || true; \
     rm -f /tmp/.ts
 
