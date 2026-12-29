@@ -176,14 +176,14 @@ func (w *WeChatEngine) Download(ctx context.Context, rawURL string, opts Downloa
 		// finder CDN 校验站内 Referer（缺了 403）
 		optsClean.Referer = "https://channels.weixin.qq.com/"
 		optsClean.WriteInfoJSON = false
-		if optsClean.NameTmpl == "" {
-			// 用分享链接元数据做确定性命名（标题可取则取，取不到退短链指纹）
-			title := "微信视频号内容"
-			if res, rerr := resolve.ResolveWeChatChannels(ctx, rawURL, proxyClient(opts.HTTPProxy)); rerr == nil && res.Title != "" {
-				title = res.Title
-			}
-			optsClean.NameTmpl = directNameTmpl(title, urlSlug(rawURL))
+		// 必须覆盖 worker 的通用模板：直链没有 title/id 元数据，%(title)s
+		// 会展开成整条 URL 路径 → 「File name too long」→ 引擎退出码 1
+		//（2026-12-29 真机复现）。用分享链接元数据做确定性命名。
+		title := "微信视频号内容"
+		if res, rerr := resolve.ResolveWeChatChannels(ctx, rawURL, proxyClient(opts.HTTPProxy)); rerr == nil && res.Title != "" {
+			title = res.Title
 		}
+		optsClean.NameTmpl = directNameTmpl(title, urlSlug(rawURL))
 		return w.ytdlp.Download(ctx, videoURL, optsClean, onProgress)
 	}
 

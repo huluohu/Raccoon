@@ -110,6 +110,9 @@ func (s *Server) handleTasksList(w http.ResponseWriter, r *http.Request) error {
 type createTasksReq struct {
 	Items   []submitItemJSON `json:"items"`
 	Preview bool             `json:"preview"`
+	// Force 同链接冲突（409）时取消旧任务并强制重新入队。前端在用户
+	// 明确确认后才带——防误双击的 dedupe 仍默认生效。
+	Force bool `json:"force"`
 }
 
 type submitItemJSON struct {
@@ -247,12 +250,36 @@ func (s *Server) handleTasksCreate(w http.ResponseWriter, r *http.Request) error
 	// 单条 dedupe 409：API 语义为「返回冲突项」而非整批失败（docs/04 §4 批量逐个报告）。
 	conflicts := []map[string]any{}
 	created := []*store.Task{}
-	for _, res := range results {
+	conflictedItems := []task.SubmitItem{}
+	for i, res := range results {
 		if res.ExistingID != "" || res.Task == nil {
 			conflicts = append(conflicts, map[string]any{"url": "", "existing_task_id": res.ExistingID})
+			conflictedItems = append(conflictedItems, items[i])
 			continue
 		}
 		created = append(created, res.Task)
+	}
+	// force：用户明确要求重下 → 取消并删除旧任务后重新入队。
+	// 覆盖「旧任务卡在自动重试退避、删除后调度器残留」这类无法自证的阻塞。
+	if len(conflictedItems) > 0 && req.Force {
+		for _, c := range conflicts {
+			if c["existing_task_id"] == nil || c["existing_task_id"].(string) == "" {
+				continue
+			}
+			id := c["existing_task_id"].(string)
+			_ = s.tasks.Cancel(id)   // 取消重试退避/运行中（不可取消态忽略）
+			_ = s.store.SoftDelete(id) // 出列表出判重
+		}
+		retry, err := s.tasks.Submit(conflictedItems, source, userRef(u))
+		if err != nil {
+			return httpx.Internal("任务创建失败: " + err.Error())
+		}
+		conflicts = []map[string]any{}
+		for _, res := range retry {
+			if res.Task != nil {
+				created = append(created, res.Task)
+			}
+		}
 	}
 	if len(created) == 0 && len(conflicts) > 0 {
 		return httpx.Conflict("相同链接的任务已在进行中或队列中")
@@ -399,6 +426,9 @@ func (s *Server) handleTaskDelete(w http.ResponseWriter, r *http.Request) error 
 	if _, err := s.store.GetTask(id); err != nil {
 		return taskErrToHTTP(err)
 	}
+	// 先取消再软删：运行中/重试退避中的任务只软删不停Worker，调度器残留
+	// 会让「删除后重新入队同一链接」被 dedupe 409 卡死（2026-12-29 真机）。
+	_ = s.tasks.Cancel(id)
 	if err := s.store.SoftDelete(id); err != nil {
 		return taskErrToHTTP(err)
 	}

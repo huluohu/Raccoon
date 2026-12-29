@@ -132,22 +132,50 @@ async function onPreview(target?: string) {
   }
 }
 
-async function onAddToDownload() {
-  if (!preview.value) return
+async function onAddToDownload(force = false) {
+  const pv = preview.value
+  if (!pv) return
   submitting.value = true
   parseErr.value = ''
   try {
     await tasks.submit(
-      preview.value.url,
+      pv.url,
       chosenQuality.value,
       chosenFormat.value,
       chosenKind.value,
       chosenPlaylistItems.value,
+      force,
     )
     preview.value = null
     url.value = ''
     toast.success('已加入下载队列')
   } catch (e) {
+    // 同链接冲突：旧任务可能卡在自动重试退避里（用户视角就是「删了还在」）。
+    // 给一条明确的出路——确认后取消旧任务强制重排，而不是让人干瞪 409。
+    if (e instanceof ApiError && e.code === 'CONFLICT') {
+      parseErr.value = ''
+      if (window.confirm('已有相同链接的任务在队列中（可能卡在自动重试）。取消旧任务并重新下载？')) {
+        submitting.value = true
+        try {
+          await tasks.submit(
+            pv.url,
+            chosenQuality.value,
+            chosenFormat.value,
+            chosenKind.value,
+            chosenPlaylistItems.value,
+            true,
+          )
+          preview.value = null
+          url.value = ''
+          toast.success('已取消旧任务并重新入队')
+        } catch (e2) {
+          parseErr.value = errorText(e2, '加入下载失败')
+        } finally {
+          submitting.value = false
+        }
+        return
+      }
+    }
     parseErr.value = errorText(e, '加入下载失败')
   } finally {
     submitting.value = false
@@ -814,7 +842,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="pv-actions">
-        <RButton variant="accent" :disabled="submitting" @click="onAddToDownload">加入下载</RButton>
+        <RButton variant="accent" :disabled="submitting" @click="onAddToDownload(false)">加入下载</RButton>
         <RButton variant="ghost" @click="pushPreviewToBatch">加入批量</RButton>
         <RButton variant="ghost" @click="preview = null">取消</RButton>
       </div>
