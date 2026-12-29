@@ -68,6 +68,14 @@ func (s *Store) Close() error {
 }
 
 // Migrate 按版本号事务内应用未执行迁移；已应用迁移 checksum 不符则拒绝启动（防半迁移）。
+//
+// 迁移期间关闭外键 enforcement（迁完恢复并做 foreign_key_check）。表重建类迁移
+// （0018/0020：tasks_new 副本 → DROP TABLE tasks → RENAME）在外键开启时，DROP TABLE
+// 会先做一次隐式 DELETE，触发子表的 ON DELETE 动作——task_events / task_files /
+// qb_torrents / n115_offline 被级联清空，subscription_items / live_recordings /
+// media_files / notifications 的 task_id 被置空。2026-12-29 迁移演练在真实旧库上抓到
+// （108 条事件、2 条产物归零）。这是 SQLite 官方文档给出的做法；foreign_keys pragma
+// 在事务内是 no-op，所以必须在整个迁移循环之外切换（RW 连接池上限 1，与事务同连接）。
 func (s *Store) Migrate() error {
 	if _, err := s.RW.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
 		version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL)`); err != nil {
@@ -93,6 +101,7 @@ func (s *Store) Migrate() error {
 	if err != nil {
 		return err
 	}
+	pending := make([]migration, 0, len(migs))
 	for _, m := range migs {
 		if sum, ok := applied[m.Version]; ok {
 			if sum != m.Checksum {
@@ -100,6 +109,16 @@ func (s *Store) Migrate() error {
 			}
 			continue
 		}
+		pending = append(pending, m)
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	if _, err := s.RW.Exec(`PRAGMA foreign_keys = OFF`); err != nil {
+		return fmt.Errorf("迁移前关闭外键: %w", err)
+	}
+	defer func() { _, _ = s.RW.Exec(`PRAGMA foreign_keys = ON`) }()
+	for _, m := range pending {
 		tx, err := s.RW.Begin()
 		if err != nil {
 			return err
@@ -116,6 +135,25 @@ func (s *Store) Migrate() error {
 		if err := tx.Commit(); err != nil {
 			return err
 		}
+	}
+	if _, err := s.RW.Exec(`PRAGMA foreign_keys = ON`); err != nil {
+		return err
+	}
+	// 迁移后完整性校验：子表引用不能悬空（有则拒绝启动——宁可不起，不带着坏数据跑）。
+	check, err := s.RW.Query(`PRAGMA foreign_key_check`)
+	if err != nil {
+		return err
+	}
+	defer check.Close()
+	bad := 0
+	for check.Next() {
+		bad++
+	}
+	if err := check.Err(); err != nil {
+		return err
+	}
+	if bad > 0 {
+		return fmt.Errorf("迁移后外键完整性校验失败：%d 处悬空引用，拒绝启动", bad)
 	}
 	return nil
 }
