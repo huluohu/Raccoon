@@ -52,10 +52,16 @@ FROM debian:bookworm-slim
 #      安装时刻），层更小且确定；运行时 CPython 现场编译进内存，无感。
 # 层内容字节级一致 → digest 相同 → Registry 直接复用，用户 pull 跳过该层。
 ENV PYTHONDONTWRITEBYTECODE=1
+# touch 范围必须只覆盖「本层自己产生/改写的动态文件」（dpkg 数据库、apt 日志、
+# ldconfig 缓存、update-ca-certificates 生成的证书束）——deb 解出来的文件自带
+# Debian 构建时的稳定 mtime，本来就不漂移。不能全盘 find / ：会把基础镜像的
+# 文件改 mtime，整份基础层被复制进本层 diff（v1.0.45 实测 42→70.7MB，+27MB
+# 恰为基础层压缩体积）。
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl tzdata python3 python3-pip tar xz-utils gosu amule-utils \
     && rm -rf /var/lib/apt/lists/* \
-    && ( find / -xdev -exec touch -d @946684800 {} + 2>/dev/null || true )
+    && ( find /var/log /var/lib/dpkg /var/cache /run /etc/ld.so.cache /etc/ssl/certs \
+              -exec touch -d @946684800 {} + 2>/dev/null || true )
 
 # 静态 ffmpeg：按目标架构选包（amd64→linux64 / arm64→linuxarm64）
 # ffmpeg 用 yt-dlp 社区的静态构建而非 Debian 包（2026-10-25 瘦身）：
@@ -115,7 +121,7 @@ RUN pip3 install --no-cache-dir --break-system-packages "gallery-dl==${GALLERYDL
     # 在图片站任务上却挂，2026-10-28 定位）
     && pip3 install --no-cache-dir --break-system-packages "PySocks==1.7.1" \
     && python3 -c "import socks; print('PySocks ok')" \
-    && find /usr/local/lib/python3* /usr/local/bin -exec touch -d @946684800 {} +
+    && find /usr/local/lib/python3* -exec touch -d @946684800 {} +
 
 # yt-dlp 固定版本（升级引擎=升级镜像，docs/02 §8）。
 # 放在最后：层是链式的，改这一层只会让**它之后**的层失效——
