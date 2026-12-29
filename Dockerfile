@@ -41,9 +41,21 @@ FROM debian:bookworm-slim
 #
 # 引擎各装各的层：以前 apt + ffmpeg + 三个 pip 挤在同一个 RUN 里，
 # 升级任何一个引擎都会让整层失效 → 每次发版都重下几百 MB。
+#
+# 层确定性（2026-12-29，1.0.43→1.0.44 Registry 逐层对比后补）：
+# 层 tar 记录每个文件的 mtime——apt/pip/curl 产生的新文件 mtime 是构建时刻，
+# 即使内容逐字节相同，层 digest 也每次不同。实测一次更新用户拉了 ~211MB：
+# apt 42MB + ffmpeg 142MB + pip 17.7MB + yt-dlp 2.8MB + quickjs 1.1MB 全部
+# 「同尺寸不同 digest」。对策：
+#   1. 每个装完东西的 RUN 结尾把 mtime 归一到固定 epoch（touch -d @946684800）；
+#   2. PYTHONDONTWRITEBYTECODE=1：pip/py3compile 不写 .pyc（它 mtime 同样是
+#      安装时刻），层更小且确定；运行时 CPython 现场编译进内存，无感。
+# 层内容字节级一致 → digest 相同 → Registry 直接复用，用户 pull 跳过该层。
+ENV PYTHONDONTWRITEBYTECODE=1
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl tzdata python3 python3-pip tar xz-utils gosu amule-utils \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && ( find / -xdev -exec touch -d @946684800 {} + 2>/dev/null || true )
 
 # 静态 ffmpeg：按目标架构选包（amd64→linux64 / arm64→linuxarm64）
 # ffmpeg 用 yt-dlp 社区的静态构建而非 Debian 包（2026-10-25 瘦身）：
@@ -51,21 +63,34 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # 一整条 GPU 依赖链（容器内无用，且 purge 会连带删掉 ffmpeg 本身）。
 # 静态构建单二进制含全部编解码器（h264/mp3lame/aac），bin/ 里取 ffmpeg+ffprobe 两个文件。
 ARG TARGETARCH
-ARG FFMPEG_TAG=latest
+# 钉死日期 tag + 资产名（日期 release 的资产带 ffmpeg git hash，见下）：同一 tag
+# 的资产不可变 → 这一层跨版本字节级一致 → Registry 层复用，日常发版用户不再重拉
+# 这 ~142MB。实测（2026-12-29，1.0.43→1.0.44 Registry 逐层对比）：一次更新用户拉
+# ~211MB，其中 142MB 全是这层——latest 指向的 master 构建每日轮换，层必变。
+# 上游会定期清理旧日期 release（v1.0.38 教训：钉死会被清掉导致构建失败），所以
+# 钉死 404 时经 GitHub API 现查 latest 的资产名回退：构建不断，只是那一次发版
+# 这层会变、用户一次性重拉。升级 ffmpeg = 改下面两个 ARG（与其他引擎「升级引擎
+# = 升级镜像」节奏一致；新资产名从 release 页或 API 查）。
+ARG FFMPEG_TAG=autobuild-2026-12-29-02-25
+ARG FFMPEG_ASSET=ffmpeg-N-131086-gad382e70c0
 RUN case "${TARGETARCH}" in \
          amd64) FF_AR=linux64 ;; \
          arm64) FF_AR=linuxarm64 ;; \
          *) echo "不支持的架构: ${TARGETARCH}"; exit 1 ;; \
        esac \
-    # 资产名里也带 tag 段（tag=latest → ffmpeg-master-latest-linux64-gpl.tar.xz）
-    # --retry：latest 资产轮换窗口会出现瞬时 404（2026-12-29 v1.0.38 首发
-    # 踩中），重试几次就能熬过轮换；404 在 retry-all-errors 覆盖范围内。
-    && curl -fsSL --retry 4 --retry-delay 10 --retry-all-errors -o /tmp/ff.tar.xz \
-      "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/${FFMPEG_TAG}/ffmpeg-master-${FFMPEG_TAG}-${FF_AR}-gpl.tar.xz" \
+    && ( curl -fsSL --retry 4 --retry-delay 10 --retry-all-errors -o /tmp/ff.tar.xz \
+           "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/${FFMPEG_TAG}/${FFMPEG_ASSET}-${FF_AR}-gpl.tar.xz" \
+      || { echo "钉死的 ffmpeg release 已被上游清理，回退 latest"; \
+           FF_ASSET_NAME=$(curl -fsSL --retry 4 --retry-delay 10 --retry-all-errors \
+                 "https://api.github.com/repos/yt-dlp/FFmpeg-Builds/releases/latest" \
+                 | python3 -c "import sys,json;print(next(a['name'] for a in json.load(sys.stdin)['assets'] if a['name'].startswith('ffmpeg-') and a['name'].endswith('-${FF_AR}-gpl.tar.xz')))") \
+           && curl -fsSL --retry 4 --retry-delay 10 --retry-all-errors -o /tmp/ff.tar.xz \
+                 "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/${FF_ASSET_NAME}" ; } ) \
     && mkdir -p /tmp/ff \
     && tar -xJf /tmp/ff.tar.xz -C /tmp/ff --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' \
     && mv /tmp/ff/ffmpeg /tmp/ff/ffprobe /usr/local/bin/ \
     && rm -rf /tmp/ff /tmp/ff.tar.xz \
+    && touch -d @946684800 /usr/local/bin/ffmpeg /usr/local/bin/ffprobe \
     && ffmpeg -version | head -1
 
 # Python 引擎三个装在同一层：它们互不依赖、且都是几十 MB 级的 pip 包，
@@ -89,7 +114,8 @@ RUN pip3 install --no-cache-dir --break-system-packages "gallery-dl==${GALLERYDL
     # 配 socks5:// 会直接 InvalidSchema 失败——同一份 net.proxy 在 yt-dlp 上正常，
     # 在图片站任务上却挂，2026-10-28 定位）
     && pip3 install --no-cache-dir --break-system-packages "PySocks==1.7.1" \
-    && python3 -c "import socks; print('PySocks ok')"
+    && python3 -c "import socks; print('PySocks ok')" \
+    && find /usr/local/lib/python3* /usr/local/bin -exec touch -d @946684800 {} +
 
 # yt-dlp 固定版本（升级引擎=升级镜像，docs/02 §8）。
 # 放在最后：层是链式的，改这一层只会让**它之后**的层失效——
@@ -97,6 +123,7 @@ RUN pip3 install --no-cache-dir --break-system-packages "gallery-dl==${GALLERYDL
 ARG YTDLP_VERSION=2026.10.21
 RUN curl -fsSL -o /usr/local/bin/yt-dlp \
       "https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp" \
+    && touch -d @946684800 /usr/local/bin/yt-dlp \
     && chmod 0755 /usr/local/bin/yt-dlp \
     && yt-dlp --version
 
@@ -131,6 +158,7 @@ RUN case "${TARGETARCH}" in \
        esac \
     && curl -fsSL -o /usr/local/bin/qjs \
          "https://github.com/quickjs-ng/quickjs/releases/download/v${QUICKJS_VERSION}/${QJS_ASSET}" \
+    && touch -d @946684800 /usr/local/bin/qjs \
     && chmod 0755 /usr/local/bin/qjs \
     && qjs --version
 
