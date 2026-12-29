@@ -11,7 +11,7 @@ import { computed, onMounted, ref } from 'vue'
 import { api } from '@/api/client'
 import { useToastStore } from '@/stores/toast'
 import type { Credential } from '@/api/types'
-import { CONTENT_PLATFORMS, INTEGRATION_PLATFORMS, PLATFORM_LABELS } from '@/utils/platforms'
+import { CONTENT_PLATFORMS, INTEGRATION_PLATFORMS, PLATFORM_CREDENTIALS, PLATFORM_LABELS } from '@/utils/platforms'
 import RButton from '@/components/base/RButton.vue'
 import PageHeader from '@/components/base/PageHeader.vue'
 import REmpty from '@/components/base/REmpty.vue'
@@ -44,6 +44,8 @@ const platformSelect = computed({
     } else {
       useCustomPlatform.value = false
       form.value.platform = v
+      // 内置平台类型锁 Cookie（ PLATFORM_CREDENTIALS 全表 cookie_file）
+      if (!useCustomPlatform.value) form.value.kind = 'cookie_file' 
     }
   },
 })
@@ -77,12 +79,15 @@ const KINDS = [
 
 const kindHint = computed(() => KINDS.find((k) => k.value === form.value.kind)?.hint ?? '')
 
-/** 平台专用指引：元宝登录态是视频号分享链接下载的钥匙，粘贴方式要写清。 */
-const PLATFORM_HINTS: Record<string, string> = {
-  yuanbao:
-    '视频号分享链接下载的钥匙：浏览器登录 yuanbao.tencent.com → F12 → 应用/Application → Cookie → 复制整串（需含 hy_user 与 hy_token）粘贴到这里。',
-}
-const platformHint = computed(() => PLATFORM_HINTS[form.value.platform] ?? '')
+/**
+ * 平台凭据规格（写死不让用户猜，2026-12-29 用户裁决）：内置平台一律
+ * Cookie——全部平台的凭据消费面都是 Cookie（yt-dlp/gallerydl --cookies、
+ * 元宝/微信桥 Cookie 头），令牌/会话串/账密没有任何一家消费。四选项
+ * 类型下拉只对「自定义平台」保留（那里的语义由用户自定义）。
+ */
+const credSpec = computed(() => PLATFORM_CREDENTIALS[form.value.platform])
+/** 内置平台：类型锁 Cookie；自定义平台：保留四选项由用户定。 */
+const kindLocked = computed(() => !useCustomPlatform.value)
 const isEditing = computed(() => editing.value !== null)
 const valuePlaceholder = computed(() =>
   isEditing.value ? '留空表示不修改（当前 ' + (editing.value?.preview ?? '已设置') + '）' : kindHint.value,
@@ -246,7 +251,7 @@ onMounted(load)
             正在添加自定义平台：
             <button type="button" class="linklike" @click="useCustomPlatform = false">返回内置平台列表</button>
           </span>
-          <span v-else-if="platformHint" class="field-hint">{{ platformHint }}</span>
+          <span v-else-if="credSpec" class="field-hint">{{ credSpec.hint }}</span>
         </label>
 
         <label v-if="useCustomPlatform" class="field">
@@ -270,9 +275,13 @@ onMounted(load)
 
         <label class="field">
           <span class="field-label">类型</span>
-          <select v-model="form.kind" :disabled="isEditing">
+          <select v-if="!kindLocked" v-model="form.kind" :disabled="isEditing">
             <option v-for="k in KINDS" :key="k.value" :value="k.value">{{ k.label }}</option>
           </select>
+          <template v-else>
+            <input type="text" value="Cookie 内容" disabled />
+            <span class="field-hint">{{ credSpec?.hint || '浏览器 Cookie 整串' }}</span>
+          </template>
         </label>
 
         <label class="field">
@@ -288,9 +297,9 @@ onMounted(load)
             rows="6"
             spellcheck="false"
             autocomplete="off"
-            :placeholder="valuePlaceholder"
+            :placeholder="isEditing ? valuePlaceholder : (credSpec?.hint || valuePlaceholder)"
           />
-          <span class="field-hint">{{ isEditing ? '留空保留原值；填写即整体替换' : kindHint }}</span>
+          <span class="field-hint">{{ isEditing ? '留空保留原值；填写即整体替换' : (credSpec?.hint || kindHint) }}</span>
         </label>
 
         <label class="field">
