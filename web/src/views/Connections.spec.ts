@@ -20,6 +20,12 @@ const mocks = vi.hoisted(() => ({
   checkCredential: vi.fn(),
   integrationStatus: vi.fn(),
   telegramStatus: vi.fn(),
+  wechatStatus: vi.fn(),
+  clawbotStatus: vi.fn(),
+  clawbotLoginStart: vi.fn(),
+  clawbotLoginPoll: vi.fn(),
+  clawbotLoginVerify: vi.fn(),
+  clawbotLogout: vi.fn(),
   testQB: vi.fn(),
   testN115: vi.fn(),
   getConfig: vi.fn(),
@@ -76,6 +82,11 @@ beforeEach(() => {
     },
   })
   mocks.telegramStatus.mockReset().mockResolvedValue({ data: { enabled: false, allowlist: 0 } })
+  mocks.wechatStatus.mockReset().mockResolvedValue({ enabled: false })
+  mocks.clawbotStatus.mockReset().mockResolvedValue({
+    data: { authorized: false, running: false, stale: false, allowlist: 0 },
+  })
+  mocks.clawbotLogout.mockReset().mockResolvedValue({ ok: true })
   mocks.testQB.mockReset().mockResolvedValue({ ok: true, version: '4.6.0' })
   mocks.testN115.mockReset().mockResolvedValue({ ok: false })
 })
@@ -163,13 +174,39 @@ describe('Connections 视图', () => {
     await flushPromises()
 
     const cards = w.findAll('.int-card')
-    expect(cards.length).toBe(4)
+    expect(cards.length).toBe(5)
     expect(cards[0].attributes('data-state')).toBe('unconfigured')
     expect(cards[0].text()).toContain('未配置')
     expect(cards[0].text()).toContain('点「填写参数」就地配置后启用')
-    // Telegram 与 WeChat 没有测试端点：按钮是「刷新状态」而不是「测试连接」
+    // Telegram / WeChat / ClawBot 没有测试端点：按钮是「刷新状态」而不是「测试连接」
     expect(cards[2].text()).toContain('刷新状态')
     expect(cards[3].text()).toContain('刷新状态')
+    expect(cards[4].text()).toContain('刷新状态')
+  })
+
+  it('ClawBot 授权并运行时显示「运行中」，可解除授权', async () => {
+    mocks.clawbotStatus.mockResolvedValueOnce({
+      data: { authorized: true, running: true, stale: false, allowlist: 2 },
+    })
+    const w = mountConn()
+    await flushPromises()
+
+    const card = w.findAll('.int-card')[4]
+    expect(card.attributes('data-state')).toBe('ok')
+    expect(card.text()).toContain('运行中')
+    expect(card.text()).toContain('白名单 2 人')
+  })
+
+  it('ClawBot 凭据失效时如实提示重新扫码', async () => {
+    mocks.clawbotStatus.mockResolvedValueOnce({
+      data: { authorized: true, running: false, stale: true, allowlist: 0 },
+    })
+    const w = mountConn()
+    await flushPromises()
+
+    const card = w.findAll('.int-card')[4]
+    expect(card.attributes('data-state')).toBe('unconfigured')
+    expect(card.text()).toContain('凭据失效')
   })
 
   it('已配置但后端没给实探结果时显示「状态不明」，不假装可用', async () => {

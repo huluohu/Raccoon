@@ -458,6 +458,19 @@ export const api = {
   wechatStatus: () =>
     request<{ enabled: boolean; appid?: string; webhook_url?: string }>('/integrations/wechat/status'),
   clawbotStatus: () => request<{ data: import('./types').ClawBotStatus }>('/integrations/clawbot/status'),
+  clawbotLoginStart: () =>
+    request<{ session_id: string; qr_content: string }>('/integrations/clawbot/login/start', { method: 'POST' }),
+  clawbotLoginPoll: (sessionId: string) =>
+    request<{ state: import('./types').ClawBotLoginState }>('/integrations/clawbot/login/poll', {
+      method: 'POST',
+      body: JSON.stringify({ session_id: sessionId }),
+    }),
+  clawbotLoginVerify: (sessionId: string, code: string) =>
+    request<{ state: import('./types').ClawBotLoginState }>('/integrations/clawbot/login/verify', {
+      method: 'POST',
+      body: JSON.stringify({ session_id: sessionId, code }),
+    }),
+  clawbotLogout: () => request<{ ok: boolean }>('/integrations/clawbot/logout', { method: 'POST' }),
 
   // ---- 系统（docs/04 §2.9）----
   queueStats: () => request<import('./types').QueueStats>('/system/queue'),

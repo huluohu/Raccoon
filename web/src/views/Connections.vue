@@ -22,6 +22,7 @@ import QbTestPanel from '@/components/conn/QbTestPanel.vue'
 import TelegramPanel from '@/components/conn/TelegramPanel.vue'
 import WeChatPanel from '@/components/conn/WeChatPanel.vue'
 import ClawBotPanel from '@/components/conn/ClawBotPanel.vue'
+import ClawBotQrLogin from '@/components/conn/ClawBotQrLogin.vue'
 
 const toast = useToastStore()
 
@@ -90,6 +91,8 @@ const tgStatus = ref<TelegramStatus | null>(null)
 const wechatStatus = ref<{ enabled: boolean; appid?: string; webhook_url?: string } | null>(null)
 /** GET /integrations/clawbot/status：ClawBot 微信机器人通道状态。 */
 const clawbotStatus = ref<ClawBotStatus | null>(null)
+/** 扫码授权弹窗引用（面板「扫码授权」按钮触发取码开窗）。 */
+const clawbotQr = ref<InstanceType<typeof ClawBotQrLogin> | null>(null)
 /** 正在测试的通道 key。 */
 const testingChannel = ref('')
 /** 测试结果：key → { ok, text }。 */
@@ -163,6 +166,23 @@ async function loadIntegrations() {
   }
 }
 
+/** ClawBot 扫码授权成功后刷新状态。 */
+async function onClawbotAuthorized() {
+  await loadIntegrations()
+  toast.success('微信 ClawBot 已连接，发消息带链接即可下载')
+}
+
+/** 解除 ClawBot 授权（可随时重新扫码恢复）。 */
+async function clawbotLogout() {
+  try {
+    await api.clawbotLogout()
+    toast.success('已解除 ClawBot 授权')
+    await loadIntegrations()
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '解除授权失败')
+  }
+}
+
 // ---- 通道参数表单（参数在「连接」页就地填写；设置页不再放通道组）----
 //
 // 敏感项语义（与后端打码一致）：GET /config 对 sensitive 项返回 "xx****yy"，
@@ -191,8 +211,7 @@ const CHANNEL_FIELDS: Record<string, { key: string; label: string; sensitive?: b
     { key: 'wechat.appsecret', label: 'AppSecret（可选）', sensitive: true, placeholder: '公众号 AppSecret' },
   ],
   clawbot: [
-    { key: 'clawbot.token', label: '接收令牌', sensitive: true, placeholder: '自定义密钥，OpenClaw 侧 POST 时以 Bearer 头或 ?token= 携带' },
-    { key: 'clawbot.allowed_users', label: '允许的发送者（可选）', placeholder: '逗号分隔的微信 ID/昵称，留空不限制' },
+    { key: 'clawbot.allowed_users', label: '允许的发送者（可选）', placeholder: '逗号分隔的微信用户 ID（形如 xxx@im.wechat），留空不限制' },
   ],
 }
 
@@ -452,16 +471,22 @@ onMounted(() => {
           @refresh="loadIntegrations"
           @params="openParams('wechat')"
         />
-        <!-- ClawBot 微信机器人通道：OpenClaw 网关转发消息文本，提链接入队 -->
+        <!-- ClawBot 微信机器人通道：扫码授权直连，收消息抽链接入队 -->
         <ClawBotPanel
-          :enabled="clawbotStatus?.enabled ?? false"
-          :webhook-url="clawbotStatus?.webhook_url ?? '/api/v1/integrations/clawbot/webhook'"
+          :authorized="clawbotStatus?.authorized ?? false"
+          :running="clawbotStatus?.running ?? false"
+          :stale="clawbotStatus?.stale ?? false"
           :allowlist="clawbotStatus?.allowlist ?? 0"
           :loading="integrationsLoading"
           @refresh="loadIntegrations"
           @params="openParams('clawbot')"
+          @login="clawbotQr?.start()"
+          @logout="clawbotLogout"
         />
       </ul>
+
+      <!-- 微信 ClawBot 扫码授权弹窗（服务端持有微信长轮询，这里只轻轮询状态） -->
+      <ClawBotQrLogin ref="clawbotQr" @done="onClawbotAuthorized" />
     </section>
 
     <p v-if="expiringSoon.length" class="alert">

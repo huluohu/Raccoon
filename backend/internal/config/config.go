@@ -123,12 +123,12 @@ var Registry = []Setting{
 	{Key: "wechat.token", Label: "微信 Webhook Token", Desc: "微信公众号 Webhook 校验令牌（Token）", Default: "", Effective: Immediate, Sensitive: true},
 	{Key: "wechat.appid", Label: "微信 AppID", Desc: "微信公众号 AppID（可选）", Default: "", Effective: Immediate},
 	{Key: "wechat.appsecret", Label: "微信 AppSecret", Desc: "微信公众号 AppSecret（可选）", Default: "", Effective: Immediate, Sensitive: true},
-	// ---- ClawBot（微信个人号 Bot，经 OpenClaw 网关转发）----
-	// OpenClaw 不主动外推消息：这里的接收端点是给用户侧网关（智能体 exec/curl
-	// 或 automation webhook）POST 消息文本用的，token 就是我们与它之间的共享密钥。
-	// 非空即启用；发送者白名单可选，留空接受所有（个人自用场景）。
-	{Key: "clawbot.token", Label: "ClawBot 接收令牌", Desc: "ClawBot 接收端点的鉴权令牌（Bearer / ?token=），留空不启用", Default: "", Effective: Immediate, Sensitive: true},
-	{Key: "clawbot.allowed_users", Label: "ClawBot 允许的发送者", Desc: "允许触发下载的发送者（逗号分隔的微信 ID/昵称，留空不限制）", Default: "", Effective: Immediate},
+	// ---- ClawBot（微信个人号官方 Bot，iLink 协议直连）----
+	// 用户在连接页扫码授权后，bot_token / base_url 由服务端自动保存（勿手改）；
+	// 授权即浣熊自己收微信消息，不依赖任何外部网关。
+	{Key: "clawbot.bot_token", Label: "ClawBot 授权凭据", Desc: "微信扫码授权后自动保存的 bot_token（勿手改）", Default: "", Effective: Immediate, Sensitive: true},
+	{Key: "clawbot.base_url", Label: "ClawBot 接入点", Desc: "扫码授权后服务端下发的专属接入点（勿手改，空=官方默认域）", Default: "", Effective: Immediate},
+	{Key: "clawbot.allowed_users", Label: "ClawBot 允许的发送者", Desc: "允许触发下载的微信用户 ID（形如 xxx@im.wechat，逗号分隔，留空不限制）", Default: "", Effective: Immediate},
 }
 
 // Config 是运行期配置快照。锁定项只来自环境变量（docs/06 §4）。

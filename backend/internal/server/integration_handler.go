@@ -15,13 +15,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/huluohu/raccoon/internal/amule"
-	"github.com/huluohu/raccoon/internal/clawbot"
 	"github.com/huluohu/raccoon/internal/httpx"
+	"github.com/huluohu/raccoon/internal/ilinkbot"
 	"github.com/huluohu/raccoon/internal/linktext"
 	"github.com/huluohu/raccoon/internal/n115"
 	"github.com/huluohu/raccoon/internal/qb"
@@ -64,11 +66,18 @@ func (s *Server) setupIntegrations() {
 	s.router.POST("/api/v1/integrations/wechat/webhook", s.handleWeChatMessage)
 	s.router.GET("/api/v1/integrations/wechat/status", s.requireAuth(s.handleWeChatStatus))
 
-	// ---- ClawBot（微信个人号 Bot / OpenClaw 网关转发）----
-	// 对端是用户自己的网关而非微信服务器：不挂 requireAuth，
-	// 用 clawbot.token 做共享密钥校验（同微信 webhook 豁免登录的先例）。
-	s.router.POST("/api/v1/integrations/clawbot/webhook", s.handleClawBotMessage)
+	// ---- ClawBot（微信个人号官方 Bot，iLink 协议直连）----
+	// 浣熊自己就是 Bot 本体：用户在连接页扫码授权后，这里长轮询收微信消息。
+	// 登录/登出/验证码是写操作，挂 requireAuth+csrf；状态查询只读。
+	s.clawbotLogins = ilinkbot.NewLoginManager(ilinkbot.FixedBaseURL, s.onClawbotConfirmed)
+	if s.clawbotAuthorized() {
+		s.startClawbot()
+	}
 	s.router.GET("/api/v1/integrations/clawbot/status", s.requireAuth(s.handleClawBotStatus))
+	s.router.POST("/api/v1/integrations/clawbot/login/start", s.requireAuth(s.csrfForSession(s.handleClawbotLoginStart)))
+	s.router.POST("/api/v1/integrations/clawbot/login/poll", s.requireAuth(s.csrfForSession(s.handleClawbotLoginPoll)))
+	s.router.POST("/api/v1/integrations/clawbot/login/verify", s.requireAuth(s.csrfForSession(s.handleClawbotLoginVerify)))
+	s.router.POST("/api/v1/integrations/clawbot/logout", s.requireAuth(s.csrfForSession(s.handleClawbotLogout)))
 }
 
 // buildQBClient 按配置构造 qB 客户端；未配置返回 nil（相关任务失败，其他功能不受影响）。
@@ -386,7 +395,7 @@ func (s *Server) handleIntegrationStatus(w http.ResponseWriter, r *http.Request)
 		"n115":     map[string]any{"configured": s.cfg.GetString("n115.access_token") != ""},
 		"telegram": map[string]any{"configured": s.tgEnabled()},
 		"wechat":   map[string]any{"configured": strings.TrimSpace(s.cfg.GetString("wechat.token")) != ""},
-		"clawbot":  map[string]any{"configured": strings.TrimSpace(s.cfg.GetString("clawbot.token")) != ""},
+		"clawbot":  map[string]any{"configured": strings.TrimSpace(s.cfg.GetString("clawbot.bot_token")) != ""},
 	}
 	// qB 实时探测（超时 5s，失败不影响其他通道）。
 	if c := s.buildQBClient(); c != nil {
@@ -579,140 +588,211 @@ func (s *Server) handleWeChatStatus(w http.ResponseWriter, r *http.Request) erro
 	return nil
 }
 
-// ---- ClawBot（微信个人号 Bot / OpenClaw 网关转发）----
-
-// handleClawBotMessage 接收 ClawBot 转发来的消息文本（POST /api/v1/integrations/clawbot/webhook）。
+// ---- ClawBot（微信个人号官方 Bot，iLink 协议直连）----
 //
-// 链路：微信消息 → 用户侧 OpenClaw 网关 → POST 本端点 → 提取链接 →
-// 同一任务队列。铁律：**没有链接就静默忽略**——200 + ignored，绝不报错
-// （转发进来的大量是普通聊天，报错会让网关侧把闲聊当故障）。
-func (s *Server) handleClawBotMessage(w http.ResponseWriter, r *http.Request) error {
-	token := strings.TrimSpace(s.cfg.GetString("clawbot.token"))
-	if !clawbot.VerifyToken(token, clawbot.TokenFromRequest(r)) {
-		http.Error(w, "Forbidden: token verification failed", http.StatusForbidden)
-		return nil
-	}
+// 浣熊自己就是 Bot 本体：用户在连接页扫码授权（bot_token 落配置中心），
+// 服务端长轮询收微信消息 → 白名单 → 抽链接 → SSRF 闸 → 同一任务队列，
+// 并带 context_token 回执到微信会话。铁律：**没有链接就静默忽略**——
+// 不回消息、不建任务、不报错（聊天内容不该触发任何动作）。
 
-	body, err := io.ReadAll(io.LimitReader(r.Body, 256<<10))
-	if err != nil {
-		return httpx.Validation("读取请求包失败")
-	}
-	payload := clawbot.ParsePayload(body)
+// clawbotAuthorized 是否已完成扫码授权。
+func (s *Server) clawbotAuthorized() bool {
+	return strings.TrimSpace(s.cfg.GetString("clawbot.bot_token")) != ""
+}
 
-	// 发送者白名单（可选）：配置了就按 from 过滤。个人号 Bot 的微信联系人
-	// 都可能被转发进来，白名单是「陌生人触发我磁盘下载」的闸门。
+// startClawbot 拉起收消息长轮询（授权成功 / 服务启动时自动调用）。
+func (s *Server) startClawbot() {
+	token := strings.TrimSpace(s.cfg.GetString("clawbot.bot_token"))
+	base := strings.TrimSpace(s.cfg.GetString("clawbot.base_url"))
+	statePath := filepath.Join(s.cfg.GetString("storage.data_dir"), "ilinkbot", "syncbuf.json")
+	bot := ilinkbot.NewBot(base, token, statePath, s.handleClawbotInbound, func() {
+		s.clawbotStale.Store(true)
+		s.log.Warn("ClawBot 凭据被微信服务端判失效，通道暂停；重新扫码授权可恢复", map[string]any{})
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	s.clawbotBot = bot
+	s.clawbotCancel = cancel
+	go func() {
+		if err := bot.Run(ctx); err != nil && ctx.Err() == nil {
+			s.log.Error("ClawBot 收消息循环退出", map[string]any{"err": err.Error()})
+		}
+	}()
+	s.log.Info("ClawBot 微信机器人已启动", map[string]any{})
+}
+
+// stopClawbot 停止监控（重复授权前 / 解除授权时）。
+func (s *Server) stopClawbot() {
+	if s.clawbotCancel != nil {
+		s.clawbotCancel()
+		s.clawbotCancel = nil
+	}
+	s.clawbotBot = nil
+}
+
+// onClawbotConfirmed 扫码授权成功（LoginManager 回调）：凭据落配置中心并拉起监控。
+func (s *Server) onClawbotConfirmed(res ilinkbot.LoginResult) {
+	if _, err := s.cfg.Persist(s.store.RW, "clawbot.bot_token", res.BotToken, ""); err != nil {
+		s.log.Error("ClawBot 授权凭据保存失败", map[string]any{"err": err.Error()})
+		return
+	}
+	if res.BaseURL != "" {
+		_, _ = s.cfg.Persist(s.store.RW, "clawbot.base_url", res.BaseURL, "")
+	}
+	s.clawbotStale.Store(false)
+	s.stopClawbot()
+	s.startClawbot()
+	s.log.Info("ClawBot 微信机器人授权完成", map[string]any{"bot_id": res.BotID})
+}
+
+// handleClawBotStatus 查询 ClawBot 通道状态（GET /api/v1/integrations/clawbot/status）。
+func (s *Server) handleClawBotStatus(w http.ResponseWriter, r *http.Request) error {
 	allow := s.cfg.GetStringList("clawbot.allowed_users")
-	if len(allow) > 0 && !allowClawBotSender(allow, payload.From) {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"ignored": true,
-			"reason":  "sender_not_allowed",
-			"message": "发送者不在允许名单中，已忽略",
-		})
-		return nil
-	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
+		"authorized":   s.clawbotAuthorized(),
+		"running":      s.clawbotBot != nil && s.clawbotBot.Running(),
+		"stale":        s.clawbotStale.Load(),
+		"allowlist":    len(allow),
+		"restricted":   len(allow) > 0,
+		"last_inbound": s.clawbotLastInbound.Load(),
+	}})
+	return nil
+}
 
-	urls := linktext.Extract(payload.Text)
+// handleClawbotLoginStart 发起扫码授权（POST login/start）。
+func (s *Server) handleClawbotLoginStart(w http.ResponseWriter, r *http.Request) error {
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	sessID, qr, err := s.clawbotLogins.Start(ctx)
+	if err != nil {
+		return httpx.Conflict("获取微信登录二维码失败：" + err.Error())
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"session_id": sessID, "qr_content": qr})
+	return nil
+}
+
+// handleClawbotLoginPoll 轻轮询扫码会话状态（POST login/poll，body {session_id}）。
+// 35s 的微信长轮询挂在服务端会话里，这里只回缓存状态，前端 2s 一次不卡顿。
+func (s *Server) handleClawbotLoginPoll(w http.ResponseWriter, r *http.Request) error {
+	var body struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		return err
+	}
+	st := s.clawbotLogins.State(body.SessionID)
+	if st == nil {
+		return httpx.NotFound("扫码会话不存在或已结束，请重新发起")
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": st})
+	return nil
+}
+
+// handleClawbotLoginVerify 喂入手机微信上显示的数字验证码（POST login/verify）。
+func (s *Server) handleClawbotLoginVerify(w http.ResponseWriter, r *http.Request) error {
+	var body struct {
+		SessionID string `json:"session_id"`
+		Code      string `json:"code"`
+	}
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		return err
+	}
+	code := strings.TrimSpace(body.Code)
+	if code == "" {
+		return httpx.Validation("请输入手机微信上显示的数字")
+	}
+	s.clawbotLogins.Verify(body.SessionID, code)
+	st := s.clawbotLogins.State(body.SessionID)
+	if st == nil {
+		return httpx.NotFound("扫码会话不存在或已结束，请重新发起")
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": st})
+	return nil
+}
+
+// handleClawbotLogout 解除授权（POST logout）：停监控、清凭据、删游标文件。
+func (s *Server) handleClawbotLogout(w http.ResponseWriter, r *http.Request) error {
+	s.stopClawbot()
+	if _, err := s.cfg.Persist(s.store.RW, "clawbot.bot_token", "", ""); err != nil {
+		return err
+	}
+	_, _ = s.cfg.Persist(s.store.RW, "clawbot.base_url", "", "")
+	s.clawbotStale.Store(false)
+	_ = os.RemoveAll(filepath.Join(s.cfg.GetString("storage.data_dir"), "ilinkbot"))
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+	return nil
+}
+
+// handleClawbotInbound 微信消息进来（ilinkbot 回调）：白名单 → 抽链接 → SSRF → 入队 → 回执。
+func (s *Server) handleClawbotInbound(from, text, contextToken string) {
+	s.clawbotLastInbound.Store(time.Now().Unix())
+	// 发送者白名单（可选）：个人号 Bot 能收到所有微信联系人/群的消息，
+	// 白名单是「陌生人触发我磁盘下载」的闸门；名单外静默忽略。
+	allow := s.cfg.GetStringList("clawbot.allowed_users")
+	if len(allow) > 0 && !allowClawBotSender(allow, from) {
+		return
+	}
+	urls := linktext.Extract(text)
 	if len(urls) == 0 {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"ignored": true,
-			"reason":  "no_link",
-			"message": "未在消息中找到链接，已忽略",
-		})
-		return nil
+		return
 	}
-
-	// SSRF 校验：转发的消息文本是外部输入，与微信/TG 通道同一道闸。
+	// SSRF 校验：微信消息是外部输入，与公众号/TG 通道同一道闸。
 	var items []task.SubmitItem
-	var rejected []map[string]string
+	var rejected []string
 	for _, u := range urls {
 		if err := validateOutboundURL(u); err != nil {
-			rejected = append(rejected, map[string]string{"url": u, "reason": err.Error()})
+			rejected = append(rejected, u+"："+err.Error())
 			continue
 		}
 		items = append(items, task.SubmitItem{URL: u})
 	}
 	if len(items) == 0 {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"ignored":    false,
-			"accepted":   []any{},
-			"duplicates": []any{},
-			"rejected":   rejected,
-			"message":    "链接均不被允许（防 SSRF），未创建任务",
-		})
-		return nil
+		// 全被拦：必须如实回（否则用户以为在下了）；至少存在一条可说明的拒绝原因。
+		s.clawbotReply(from, contextToken, "链接不被允许（防内网访问），未创建任务：\n"+strings.Join(rejected, "\n"))
+		return
 	}
-
-	// 集成通道判重保留（同 Telegram 口径）：网关重试/用户重发同一链接时
-	// 回 duplicates 提示，不是错误。
-	results, err := s.tasks.Submit(items, task.SourceClawBot, "clawbot:"+payload.From)
+	// 集成通道判重保留（同 Telegram 口径）：重发同一活跃链接回「已在队列」提示。
+	results, err := s.tasks.Submit(items, task.SourceClawBot, "clawbot:"+from)
 	if err != nil {
-		return err
+		s.log.Error("ClawBot 链接入队失败", map[string]any{"from": from, "err": err.Error()})
+		s.clawbotReply(from, contextToken, "下载任务创建失败："+err.Error())
+		return
 	}
-
-	type linkRes struct {
-		URL        string `json:"url"`
-		ID         string `json:"id,omitempty"`
-		ExistingID string `json:"existing_id,omitempty"`
-		Reason     string `json:"reason,omitempty"`
-	}
-	var accepted, duplicates []linkRes
+	ok, dup, fail := 0, 0, 0
+	var sb strings.Builder
 	for _, res := range results {
-		u := ""
-		if res.Task != nil {
-			u = res.Task.URL
-		}
 		switch {
 		case res.Task != nil:
-			accepted = append(accepted, linkRes{URL: u, ID: res.Task.ID})
+			ok++
+			fmt.Fprintf(&sb, "\n✓ %s → %s", res.Task.URL, res.Task.ID)
 		case res.ExistingID != "":
-			duplicates = append(duplicates, linkRes{URL: u, ExistingID: res.ExistingID})
+			dup++
 		default:
-			rejected = append(rejected, map[string]string{"url": u, "reason": "提交失败"})
+			fail++
 		}
 	}
-	if accepted == nil {
-		accepted = []linkRes{}
+	head := fmt.Sprintf("已入队 %d 个下载任务", ok)
+	if dup > 0 {
+		head += fmt.Sprintf("，%d 个已在队列中，不重复下载", dup)
 	}
-	if duplicates == nil {
-		duplicates = []linkRes{}
+	if fail > 0 {
+		head += fmt.Sprintf("，%d 个提交失败", fail)
 	}
-	if rejected == nil {
-		rejected = []map[string]string{}
-	}
-
-	// message 给 OpenClaw 侧直接转述回微信用，一行说清结果。
-	var sb strings.Builder
-	if len(accepted) > 0 {
-		fmt.Fprintf(&sb, "已入队 %d 个下载任务", len(accepted))
-		for _, a := range accepted {
-			fmt.Fprintf(&sb, "\n✓ %s → %s", a.URL, a.ID)
-		}
-	}
-	if len(duplicates) > 0 {
-		if sb.Len() > 0 {
-			sb.WriteString("\n")
-		}
-		sb.WriteString(fmt.Sprintf("%d 个链接已在队列中，不重复下载", len(duplicates)))
-	}
-	if len(rejected) > 0 {
-		if sb.Len() > 0 {
-			sb.WriteString("\n")
-		}
-		sb.WriteString(fmt.Sprintf("%d 个链接未能入队", len(rejected)))
-	}
-
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"ignored":    false,
-		"accepted":   accepted,
-		"duplicates": duplicates,
-		"rejected":   rejected,
-		"message":    sb.String(),
-	})
-	return nil
+	s.clawbotReply(from, contextToken, head+sb.String())
 }
 
-// allowClawBotSender 白名单比对：忽略大小写与首尾空白（OpenClaw 侧传的是
-// 微信 ID 还是昵称我们管不着，只按调用方声明值匹配）。
+// clawbotReply 回微信文本；发送失败只记日志（任务本身已入队，不受影响）。
+func (s *Server) clawbotReply(to, contextToken, text string) {
+	if s.clawbotBot == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := s.clawbotBot.SendText(ctx, to, text, contextToken); err != nil {
+		s.log.Warn("ClawBot 回执发送失败", map[string]any{"to": to, "err": err.Error()})
+	}
+}
+
+// allowClawBotSender 白名单比对：忽略大小写与首尾空白，按微信用户 ID 全等匹配。
 func allowClawBotSender(allow []string, from string) bool {
 	from = strings.ToLower(strings.TrimSpace(from))
 	if from == "" {
@@ -724,17 +804,4 @@ func allowClawBotSender(allow []string, from string) bool {
 		}
 	}
 	return false
-}
-
-// handleClawBotStatus 查询 ClawBot 通道状态（GET /api/v1/integrations/clawbot/status）。
-func (s *Server) handleClawBotStatus(w http.ResponseWriter, r *http.Request) error {
-	token := strings.TrimSpace(s.cfg.GetString("clawbot.token"))
-	allow := s.cfg.GetStringList("clawbot.allowed_users")
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"enabled":     token != "",
-		"webhook_url": "/api/v1/integrations/clawbot/webhook",
-		"allowlist":   len(allow),
-		"restricted":  len(allow) > 0,
-	})
-	return nil
 }

@@ -1,17 +1,17 @@
 <script setup lang="ts">
-// ClawBotPanel：微信机器人（ClawBot / OpenClaw 网关转发）集成面板。
+// ClawBotPanel：微信机器人（ClawBot，iLink 协议直连）集成面板。
 //
-// 与「微信远程下载」（公众号）的区别：公众号由微信服务器回调 XML；
-// ClawBot 是用户自己的 OpenClaw 网关把个人号收到的消息文本 POST 过来。
-// Raccoon 只负责「收文本 → 提链接 → 入队」，没有链接就静默忽略；
-// 回执由网关侧转述回微信（Raccoon 无法反向推个人号）。
+// 浣熊自己就是 Bot 本体：扫码授权后服务端长轮询收微信消息，文字里的链接
+// 自动入队下载，没有链接静默忽略（不回消息不打扰聊天）。
 import RButton from '@/components/base/RButton.vue'
 
 defineProps<{
-  /** 是否已配置接收令牌。 */
-  enabled?: boolean
-  /** 接收端点路径。 */
-  webhookUrl?: string
+  /** 是否已完成扫码授权。 */
+  authorized?: boolean
+  /** 收消息轮询是否在运行。 */
+  running?: boolean
+  /** 凭据被微信服务端判失效（需重新扫码）。 */
+  stale?: boolean
   /** 发送者白名单人数（0 = 不限制）。 */
   allowlist?: number
   /** 正在刷新。 */
@@ -21,39 +21,45 @@ defineProps<{
 const emit = defineEmits<{
   refresh: []
   params: []
+  login: []
+  logout: []
 }>()
 </script>
 
 <template>
-  <li class="int-card" :data-state="enabled ? 'ok' : 'unconfigured'">
+  <li
+    class="int-card"
+    :data-state="authorized && running && !stale ? 'ok' : 'unconfigured'"
+  >
     <header class="int-card-head">
       <span class="int-name">
         <span class="int-mark int-mark--claw" aria-hidden="true">C</span>
         ClawBot 微信机器人
       </span>
       <span class="int-state-badge">
-        <span class="int-glyph" aria-hidden="true">{{ enabled ? '✓' : '–' }}</span>
-        {{ enabled ? '就绪' : '未启用' }}
+        <span class="int-glyph" aria-hidden="true">{{ authorized && running && !stale ? '✓' : '–' }}</span>
+        {{ authorized ? (stale ? '凭据失效' : running ? '运行中' : '授权中') : '未授权' }}
       </span>
     </header>
-    <p class="int-desc">微信里发给 ClawBot 的文字，其中的链接自动适配入队；没有链接自动忽略</p>
+    <p class="int-desc">微信扫码授权后直接给机器人发消息：文字里的链接自动入队下载，纯聊天自动忽略</p>
     <p class="int-detail-hint">
       {{
-        enabled
-          ? `接收端点 POST ${webhookUrl || '/api/v1/integrations/clawbot/webhook'} · ${
-              (allowlist ?? 0) > 0 ? `白名单 ${allowlist} 人` : '未限制发送者'
-            }`
-          : '需配置 clawbot.token 作为接收令牌（Bearer / ?token=）'
+        authorized
+          ? stale
+            ? '凭据已被微信服务端判失效，请重新扫码授权'
+            : running
+              ? `收消息中 · ${(allowlist ?? 0) > 0 ? `白名单 ${allowlist} 人` : '未限制发送者'}`
+              : '已授权，正在启动收消息…'
+          : '点「扫码授权」用手机微信完成授权即可启用'
       }}
-    </p>
-    <p class="int-wire-hint">
-      OpenClaw 侧配置：让网关把微信消息 POST 到接收端点（JSON <code>{"text":"…","from":"…"}</code> 或纯文本均可），
-      回执 JSON 里的 message 可直接转述回微信。
     </p>
     <footer class="int-foot">
       <RButton size="sm" :disabled="loading" @click="emit('refresh')">
         {{ loading ? '刷新中…' : '刷新状态' }}
       </RButton>
+      <RButton v-if="!authorized" size="sm" variant="ghost" @click="emit('login')">扫码授权</RButton>
+      <RButton v-else size="sm" variant="ghost" @click="emit('login')">重新扫码</RButton>
+      <RButton v-if="authorized" size="sm" variant="ghost" @click="emit('logout')">解除授权</RButton>
       <RButton size="sm" variant="ghost" @click="emit('params')">填写参数</RButton>
     </footer>
   </li>
@@ -122,25 +128,10 @@ const emit = defineEmits<{
   color: var(--text-3);
   margin: 0;
   word-break: break-all;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-/* 对接指引：告诉用户 OpenClaw 侧怎么接线——这是本通道唯一需要使用者自己
-   搭的一段（OpenClaw 不主动外推，网关 → 本端点由用户侧配置）。 */
-.int-wire-hint {
-  font-size: var(--font-caption);
-  color: var(--text-3);
-  margin: 0;
-  line-height: 1.6;
-}
-.int-wire-hint code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--text-2);
-  background: var(--surface-2);
-  border-radius: var(--radius-sm);
-  padding: 1px 5px;
 }
 .int-foot {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: auto;
   padding-top: 8px;

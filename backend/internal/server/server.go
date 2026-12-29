@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/huluohu/raccoon/internal/config"
 	"github.com/huluohu/raccoon/internal/credential"
 	"github.com/huluohu/raccoon/internal/httpx"
+	"github.com/huluohu/raccoon/internal/ilinkbot"
 	"github.com/huluohu/raccoon/internal/live"
 	"github.com/huluohu/raccoon/internal/logx"
 	"github.com/huluohu/raccoon/internal/monitor"
@@ -58,6 +60,13 @@ type Server struct {
 	tgCancel context.CancelFunc
 	tgMu     sync.Mutex
 	tgChats  map[string]int64 // taskID → chatID（任务终态时定向通知）
+
+	// ClawBot 微信机器人通道（iLink 协议，扫码授权 + 长轮询收消息）。
+	clawbotLogins      *ilinkbot.LoginManager // 扫码授权会话（服务端持有 35s 长轮询）
+	clawbotBot         *ilinkbot.Bot
+	clawbotCancel      context.CancelFunc
+	clawbotStale       atomic.Bool // bot_token 被服务端判失效（需重新扫码授权）
+	clawbotLastInbound atomic.Int64 // 最近一次收到消息的时间戳（秒，状态页展示）
 }
 
 // New 构建 Server：router + 中间件链 + 路由注册。

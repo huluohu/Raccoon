@@ -274,11 +274,28 @@ export interface TelegramStatus {
 
 /** ClawBot（微信机器人）通道状态（GET /integrations/clawbot/status）。 */
 export interface ClawBotStatus {
-  enabled: boolean
-  webhook_url: string
+  /** 是否已完成扫码授权（bot_token 在服务端）。 */
+  authorized: boolean
+  /** 收消息轮询是否在运行。 */
+  running: boolean
+  /** 凭据被微信服务端判失效（需重新扫码授权）。 */
+  stale: boolean
   /** 发送者白名单人数（0 = 不限制）。 */
   allowlist: number
   restricted?: boolean
+  /** 最近一次收到消息的 UNIX 秒（0 = 从未收到）。 */
+  last_inbound?: number
+}
+
+/** 扫码授权会话状态（POST /integrations/clawbot/login/poll）。 */
+export interface ClawBotLoginState {
+  status: 'starting' | 'wait' | 'scaned' | 'need_verifycode' | 'expired' | 'verify_code_blocked' | 'binded_redirect' | 'connected' | 'failed' | 'timeout'
+  /** 当前有效的二维码内容（前端编码成二维码图）。 */
+  qr_content?: string
+  message?: string
+  connected?: boolean
+  bot_id?: string
+  user_id?: string
 }
 
 /** 通道测试结果（POST /integrations/{qb,n115}/test）。 */
