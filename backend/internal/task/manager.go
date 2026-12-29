@@ -501,6 +501,10 @@ func (m *Manager) Submit(items []SubmitItem, source, sourceRef string) ([]Submit
 	if maxAttempts <= 0 {
 		maxAttempts = 3
 	}
+	// Web 手动提交不判重（2026-12-29 用户裁决「不要乱拦截」：同链接重复
+	// 提交就是想再下一次）。订阅/直播轮询与集成通道保留判重——那是防
+	// 重复下载的功能依赖，不是拦截。
+	dedupe := source != SourceWeb
 	for _, it := range items {
 		norm := store.NormalizeURL(it.URL)
 		kind := KindDownload
@@ -550,7 +554,7 @@ func (m *Manager) Submit(items []SubmitItem, source, sourceRef string) ([]Submit
 			CreatedAt:     time.Now().UnixMilli(),
 			UpdatedAt:     time.Now().UnixMilli(),
 		}
-		err := m.st.CreateTask(t)
+		err := m.st.CreateTaskDeduped(t, dedupe)
 		var de *store.ErrDedupeActive
 		if errors.As(err, &de) {
 			results = append(results, SubmitResult{Task: nil, ExistingID: de.ExistingID})

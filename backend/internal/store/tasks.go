@@ -60,8 +60,23 @@ func fnv64(s string) uint64 {
 	return h
 }
 
-// CreateTask 落库（status=waiting）；dedupe 唯一索引冲突 → ErrDedupeActive。
+// CreateTask 落库（status=waiting）；同 dedupe_key 活跃任务已存在 → ErrDedupeActive。
+// 订阅/直播轮询与集成通道用这版（防重复下载是功能依赖）。
 func (s *Store) CreateTask(t *Task) error {
+	return s.CreateTaskDeduped(t, true)
+}
+
+// CreateTaskDeduped 落库并可关判重。
+//
+// dedupe=false 供 Web 手动提交用：用户明示同链接重复提交不拦截
+//（2026-12-29「不要乱拦截」），再提交一次就是再下一次。库层唯一索引
+// 已随 0019 撤除，判重只剩这里的 activeByDedupe 应用层检查。
+func (s *Store) CreateTaskDeduped(t *Task, dedupe bool) error {
+	if dedupe {
+		if existing, e := s.activeByDedupe(t.DedupeKey); e == nil && existing != "" {
+			return &ErrDedupeActive{ExistingID: existing}
+		}
+	}
 	_, err := s.RW.Exec(`INSERT INTO tasks
 		(id, parent_id, kind, source, source_ref, platform, url, title, thumbnail, dedupe_key, status,
 		 quality, save_path, expected_size, engine, engine_version, config_version, attempt, max_attempts,
@@ -73,7 +88,7 @@ func (s *Store) CreateTask(t *Task) error {
 		t.PlaylistItems, t.CreatedAt, t.UpdatedAt)
 	if err != nil {
 		if isUniqueErr(err) {
-			// 唯一索引冲突即 dedupe（含普通 dedupe_key 索引）。
+			// 0019 后唯一索引已撤，此分支仅存于旧库迁移未跑完的窗口。
 			if existing, e := s.activeByDedupe(t.DedupeKey); e == nil {
 				return &ErrDedupeActive{ExistingID: existing}
 			}

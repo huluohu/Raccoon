@@ -268,11 +268,9 @@ describe('Tasks 视图', () => {
     await btnByText(w, '加入下载').trigger('click')
     await flushPromises()
 
-    expect(mocks.createTasks).toHaveBeenCalledWith(
-      [{ url: 'https://www.bilibili.com/video/BV1xx411c7mD', quality: '720p' }],
-      false,
-      false,
-    )
+    expect(mocks.createTasks).toHaveBeenCalledWith([
+      { url: 'https://www.bilibili.com/video/BV1xx411c7mD', quality: '720p' },
+    ])
     // 提交成功后预览卡收起、输入框清空
     expect(w.find('.preview').exists()).toBe(false)
     expect((w.find('#task-url-input').element as HTMLInputElement).value).toBe('')

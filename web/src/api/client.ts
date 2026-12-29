@@ -133,11 +133,10 @@ export const api = {
       playlist_items?: number
     }[],
     preview = false,
-    force = false,
   ) =>
     request<import('./types').CreateTasksResponse>('/tasks', {
       method: 'POST',
-      body: JSON.stringify({ items, preview, force }),
+      body: JSON.stringify({ items, preview }),
     }),
   /** 父子批量（docs/05 §5）：父任务 + 子任务树，父卡聚合子进度。 */
   createParentTasks: (

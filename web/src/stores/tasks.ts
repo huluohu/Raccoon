@@ -324,23 +324,18 @@ export const useTasksStore = defineStore('tasks', () => {
     convertTo?: string,
     kind?: string,
     playlistItems?: number,
-    force = false,
   ): Promise<void> {
     error.value = ''
     try {
-      await api.createTasks(
-        [
-          {
-            url,
-            quality,
-            convert_to: convertTo || undefined,
-            kind: kind || undefined,
-            playlist_items: playlistItems || undefined,
-          },
-        ],
-        false,
-        force,
-      )
+      await api.createTasks([
+        {
+          url,
+          quality,
+          convert_to: convertTo || undefined,
+          kind: kind || undefined,
+          playlist_items: playlistItems || undefined,
+        },
+      ])
       await refresh()
     } catch (e) {
       error.value = e instanceof ApiError ? e.message : '提交失败'

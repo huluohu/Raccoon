@@ -110,8 +110,8 @@ func (s *Server) handleTasksList(w http.ResponseWriter, r *http.Request) error {
 type createTasksReq struct {
 	Items   []submitItemJSON `json:"items"`
 	Preview bool             `json:"preview"`
-	// Force 同链接冲突（409）时取消旧任务并强制重新入队。前端在用户
-	// 明确确认后才带——防误双击的 dedupe 仍默认生效。
+	// Force 字段保留（老客户端可能带）但已无意义：Web 手动提交自
+	// 2026-12-29 起不判重（用户裁决「不要乱拦截」），不会有 409 冲突。
 	Force bool `json:"force"`
 }
 
@@ -247,43 +247,16 @@ func (s *Server) handleTasksCreate(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return httpx.Internal("任务创建失败: " + err.Error())
 	}
-	// 单条 dedupe 409：API 语义为「返回冲突项」而非整批失败（docs/04 §4 批量逐个报告）。
+	// Web 手动提交不判重（manager 按源路由），这里不会有同链接 409。
+	// conflicts 字段保留为空数组兼容老前端/扩展的响应形状。
 	conflicts := []map[string]any{}
 	created := []*store.Task{}
-	conflictedItems := []task.SubmitItem{}
-	for i, res := range results {
-		if res.ExistingID != "" || res.Task == nil {
-			conflicts = append(conflicts, map[string]any{"url": "", "existing_task_id": res.ExistingID})
-			conflictedItems = append(conflictedItems, items[i])
-			continue
-		}
-		created = append(created, res.Task)
-	}
-	// force：用户明确要求重下 → 取消并删除旧任务后重新入队。
-	// 覆盖「旧任务卡在自动重试退避、删除后调度器残留」这类无法自证的阻塞。
-	if len(conflictedItems) > 0 && req.Force {
-		for _, c := range conflicts {
-			if c["existing_task_id"] == nil || c["existing_task_id"].(string) == "" {
-				continue
-			}
-			id := c["existing_task_id"].(string)
-			_ = s.tasks.Cancel(id)   // 取消重试退避/运行中（不可取消态忽略）
-			_ = s.store.SoftDelete(id) // 出列表出判重
-		}
-		retry, err := s.tasks.Submit(conflictedItems, source, userRef(u))
-		if err != nil {
-			return httpx.Internal("任务创建失败: " + err.Error())
-		}
-		conflicts = []map[string]any{}
-		for _, res := range retry {
-			if res.Task != nil {
-				created = append(created, res.Task)
-			}
+	for _, res := range results {
+		if res.Task != nil {
+			created = append(created, res.Task)
 		}
 	}
-	if len(created) == 0 && len(conflicts) > 0 {
-		return httpx.Conflict("相同链接的任务已在进行中或队列中")
-	}
+	_ = conflicts
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
 		"data":      created,
 		"conflicts": conflicts,
