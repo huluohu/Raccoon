@@ -71,6 +71,9 @@ RUN set -e; \
     apt-get install -y --no-install-recommends \
       ca-certificates curl tzdata python3 python3-pip tar xz-utils gosu amule-utils; \
     rm -rf /var/lib/apt/lists/*; \
+    # pkgcache.bin/srcpkgcache.bin 序列化了镜像源 Release 元数据（Date 字段随
+    # 镜像站同步每次都变），内容必然逐次漂移；运行期用不到 apt，直接删。
+    rm -f /var/cache/apt/pkgcache.bin /var/cache/apt/srcpkgcache.bin; \
     # apt 的 history/term/dpkg 日志正文里嵌了操作时刻，内容随构建漂移（实测
     # 44 字节级 digest 差异），日志无保留价值，写完即删。
     rm -f /var/log/apt/history.log /var/log/apt/term.log /var/log/dpkg.log; \
