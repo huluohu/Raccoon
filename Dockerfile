@@ -60,6 +60,10 @@ FROM debian:bookworm-slim
 # 层更小且确定；运行时 CPython 现场编译进内存，无感。
 # 层内容字节级一致 → digest 相同 → Registry 直接复用，用户 pull 跳过该层。
 ENV PYTHONDONTWRITEBYTECODE=1
+# pip 安装时的显式 pyc 编译不受 PYTHONDONTWRITEBYTECODE 影响（那是 import 时
+# 的开关），要关它得用 pip 自己的开关——不编译则层更小且完全确定（解包实测
+# 543 个 pyc 内容随构建漂移：pyc 头里嵌的源 mtime 随解包行为漂移）。
+ENV PIP_NO_COMPILE=1
 # set -e：除 find（|| true 豁免）外任何一步失败立即中止；rm 清理标记永远执行。
 RUN set -e; \
     touch /tmp/.ts; \
@@ -67,6 +71,9 @@ RUN set -e; \
     apt-get install -y --no-install-recommends \
       ca-certificates curl tzdata python3 python3-pip tar xz-utils gosu amule-utils; \
     rm -rf /var/lib/apt/lists/*; \
+    # apt 的 history/term/dpkg 日志正文里嵌了操作时刻，内容随构建漂移（实测
+    # 44 字节级 digest 差异），日志无保留价值，写完即删。
+    rm -f /var/log/apt/history.log /var/log/apt/term.log /var/log/dpkg.log; \
     find / -xdev -newer /tmp/.ts -exec touch -d @946684800 {} + 2>/dev/null || true; \
     rm -f /tmp/.ts
 
@@ -187,16 +194,20 @@ RUN set -e; \
     find / -xdev -newer /tmp/.ts -exec touch -d @946684800 {} + 2>/dev/null || true; \
     rm -f /tmp/.ts
 
-COPY --from=go-build /out/raccoon /usr/local/bin/raccoon
-COPY backend/entrypoint.sh /usr/local/bin/entrypoint.sh
-# 最后一个 RUN 同样用标记文件收口：COPY 写入的文件/目录 mtime 是构建时刻（解包
-# 实测 entrypoint.sh 与 usr/local/bin 目录条目的 mtime 都是构建时刻），useradd
-# 改写的 /etc/passwd 系与新建的 /home 也一样——全部归一，让这个 0MB 层也稳定。
-RUN set -e; \
+# 浣熊本体与 entrypoint 改用 bind mount + RUN 安装，不再用 COPY：COPY 会把
+# 「构建时刻」写进文件与目录的 mtime（解包实测，内容完全相同的两次构建因
+# mtime 漂移 digest 必变）；bind mount 不产生层内容，install 复制后由本层
+# 标记归一收口，二进制内容本身已实测两次构建逐字节一致。
+RUN --mount=type=bind,from=go-build,source=/out/raccoon,target=/mnt/raccoon \
+    --mount=type=bind,source=backend/entrypoint.sh,target=/mnt/entrypoint.sh \
+    set -e; \
     touch /tmp/.ts; \
-    chmod 0755 /usr/local/bin/entrypoint.sh; \
+    install -m 0755 /mnt/raccoon /usr/local/bin/raccoon; \
+    install -m 0755 /mnt/entrypoint.sh /usr/local/bin/entrypoint.sh; \
     groupadd -g 1000 raccoon 2>/dev/null || true; \
     useradd --system --uid 1000 -g 1000 --create-home --home-dir /data raccoon 2>/dev/null || true; \
+    # lastlog/faillog 的记录正文嵌登录时刻，useradd 每次写入都不同；清零即确定。
+    truncate -s 0 /var/log/lastlog /var/log/faillog 2>/dev/null || true; \
     find / -xdev -newer /tmp/.ts -exec touch -d @946684800 {} + 2>/dev/null || true; \
     rm -f /tmp/.ts
 
