@@ -205,6 +205,12 @@ docker compose pull && docker compose up -d   # 升级
 
 之后对 Muse 说「下载这个 <链接>」即可——文件会下到你的浣熊/NAS 里（不会落在 Muse 的云端机器上），进度和结果由 Muse 查询转述；同链接重复说一次就再下一次，不会被拦。
 
+技能有更新时（仓库 `skills/muse-raccoon/SKILL.md` 变动），把这句发给 Muse 重新同步：
+
+```
+帮我更新 raccoon-downloader 技能：从 https://github.com/huluohu/Raccoon.git 重新浅克隆最新代码，用其中的 skills/muse-raccoon 目录覆盖你的 custom-skills/raccoon-downloader 目录，然后重新读取该目录下的 SKILL.md，按更新后的内容执行。
+```
+
 **不用技能的手动接法**：点「连接 Muse」把抽屉里那句英文指令粘给 Muse（让它创建连接器）、粘贴令牌、点抽屉里的「测试连接」确认链路通。连接器建好后同样长期可用，差别是技能把「怎么用工具」的纪律（轮询节奏、失败原因原样转述、不假装下载完成）也常驻进了智能体。
 
 ## 能力边界（诚实声明）
