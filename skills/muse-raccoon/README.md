@@ -31,6 +31,14 @@ cp -r Raccoon/skills/muse-raccoon ~/workspace/custom-skills/raccoon-downloader
 
 装好后对 Muse 说「用 raccoon-downloader skill 把浣熊接入你」走完接入：它会向你要浣熊公网地址和 API Key（把刚才的令牌粘过去），然后自动验证连接、试列六个工具。
 
+## 更新（仓库 SKILL.md 有改动时）
+
+把这句发给 Muse，它会重新拉仓库覆盖技能目录并重新读取：
+
+> 帮我更新 raccoon-downloader 技能：从 https://github.com/huluohu/Raccoon.git 重新浅克隆最新代码，用其中的 skills/muse-raccoon 目录覆盖你的 custom-skills/raccoon-downloader 目录，然后重新读取该目录下的 SKILL.md，按更新后的内容执行。
+
+已建好的连接器和 API Key 不受影响（那是账号级配置，更新只换指令）。验证新版已生效：问它「你的 SKILL.md 里有没有 Never download it yourself 一节？」。
+
 ## 使用
 
 直接说话即可：
