@@ -228,7 +228,7 @@ describe('Connections 视图', () => {
     const card = w.findAll('.int-card')[5]
     expect(card.attributes('data-state')).toBe('unconfigured')
     expect(card.text()).toContain('未连接')
-    expect(card.text()).toContain('先点「填写参数」填浣熊的公网地址')
+    expect(card.text()).toContain('先在「设置 → 服务」填好公网地址')
     expect(card.text()).toContain('连接 Muse')
     expect(card.text()).not.toContain('断开连接')
   })
@@ -313,7 +313,7 @@ describe('Connections 视图', () => {
   })
 
   it('Muse 连接被服务端拒绝（公网地址不可用）：转达原因，不开抽屉', async () => {
-    mocks.museConnect.mockRejectedValueOnce(new Error('先在「填写参数」里填好浣熊公网地址：未填写公网地址'))
+    mocks.museConnect.mockRejectedValueOnce(new Error('先在「设置 → 服务」里填好浣熊公网地址：未填写公网地址'))
     const w = mountConn()
     await flushPromises()
 

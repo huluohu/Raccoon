@@ -38,7 +38,8 @@ var Registry = []Setting{
 	{Key: "server.addr", Label: "监听地址", Desc: "HTTP 监听地址", Default: ":8530", Effective: Restart, EnvVar: "RACCOON_SERVER_ADDR"},
 	// 公网地址是**部署属性**（这台浣熊从外部访问的地址），不属于任何单一通道：
 	// Muse 等 AI 助手的云端回调、微信 Webhook、快捷指令等都要用它拼绝对地址。
-	// 连接页的 Muse 卡片提供快捷填写入口，写的是同一个键。
+	// 唯一入口 = 设置页「服务」组（2026-12-29 用户二次裁决：连接页 Muse 卡片的
+	// 快捷入口也撤掉——放在「Muse 接入参数」里就还是 Muse 名下的 UI）。
 	{Key: "server.public_url", Label: "公网地址", Desc: "浣熊对外可达的公网地址（https://域名[:端口]，须公网可达且证书有效）；AI 助手接入、微信 Webhook 等外部回调场合用它拼绝对地址，留空则相关功能按未配置处理", Default: "", Effective: Immediate},
 	{Key: "storage.data_dir", Label: "数据根目录", Desc: "数据根目录（数据库/配置/凭据/日志；下载文件在 storage.download_dir）", Default: "/data", Effective: Restart, EnvVar: "RACCOON_DATA_DIR"},
 	{Key: "storage.download_dir", Label: "下载目录", Desc: "默认下载目录（绝对路径如 /downloads，或相对数据根；Docker 镜像内由 RACCOON_DOWNLOAD_DIR 锁定为 /downloads）", Default: "downloads", Effective: NextTask, EnvVar: "RACCOON_DOWNLOAD_DIR"},

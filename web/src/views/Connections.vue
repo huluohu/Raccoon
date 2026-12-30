@@ -262,9 +262,8 @@ const CHANNEL_FIELDS: Record<string, { key: string; label: string; sensitive?: b
   clawbot: [
     { key: 'clawbot.allowed_users', label: '允许的发送者（可选）', placeholder: '逗号分隔的微信用户 ID（形如 xxx@im.wechat），留空不限制' },
   ],
-  // Muse：它的智能体在 Meta 云端运行，只能回调公网 HTTPS 地址；接入令牌由「连接 Muse」自动签发。
-  // 公网地址是全局部署属性（server.public_url，与设置页「服务」组同键），这里只是快捷填写入口。
-  muse: [{ key: 'server.public_url', label: '浣熊公网地址（全局配置）', placeholder: '如 https://raccoon.example.com:98（须公网可达、证书有效的 HTTPS 地址）' }],
+  // Muse 没有通道参数：公网地址是全局配置（设置 → 服务 → 公网地址），接入令牌
+  // 由「连接 Muse」自动签发——两者都不在本页表单里。
 }
 
 const CHANNEL_TITLES: Record<string, string> = {
@@ -273,10 +272,9 @@ const CHANNEL_TITLES: Record<string, string> = {
   telegram: 'Telegram 参数',
   wechat: '微信远程下载参数',
   clawbot: 'ClawBot 微信机器人参数',
-  muse: 'Muse 接入参数',
 }
 
-const paramsChannel = ref<'qb' | 'n115' | 'telegram' | 'wechat' | 'clawbot' | 'muse' | null>(null)
+const paramsChannel = ref<'qb' | 'n115' | 'telegram' | 'wechat' | 'clawbot' | null>(null)
 const paramsLoading = ref(false)
 const paramsSaving = ref(false)
 /** 表单值：key → 字符串。敏感项加载时置空（占位提示当前是否已设置）。 */
@@ -286,7 +284,7 @@ const sensitiveSet = ref<Record<string, boolean>>({})
 
 const paramsFields = computed(() => (paramsChannel.value ? CHANNEL_FIELDS[paramsChannel.value] : []))
 
-async function openParams(key: 'qb' | 'n115' | 'telegram' | 'wechat' | 'clawbot' | 'muse') {
+async function openParams(key: 'qb' | 'n115' | 'telegram' | 'wechat' | 'clawbot') {
   paramsChannel.value = key
   paramsLoading.value = true
   paramsForm.value = {}
@@ -541,7 +539,6 @@ onMounted(() => {
           :status="museStatus"
           :loading="integrationsLoading || museConnecting"
           @refresh="loadIntegrations"
-          @params="openParams('muse')"
           @connect="museConnect"
           @disconnect="museDisconnect"
         />

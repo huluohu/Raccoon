@@ -155,7 +155,7 @@ func (s *Server) handleMuseStatus(w http.ResponseWriter, r *http.Request) error 
 func (s *Server) handleMuseConnect(w http.ResponseWriter, r *http.Request) error {
 	urlState, urlDetail := museAssessPublic(s.musePublicURL())
 	if urlState != "ok" {
-		return httpx.Validation("先在「填写参数」里填好浣熊公网地址：" + urlDetail)
+		return httpx.Validation("先在「设置 → 服务」里填好浣熊公网地址：" + urlDetail)
 	}
 	u := userFrom(r)
 	if u == nil {

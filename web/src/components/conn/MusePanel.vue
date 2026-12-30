@@ -18,7 +18,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   refresh: []
-  params: []
   connect: []
   disconnect: []
 }>()
@@ -49,7 +48,7 @@ const view = computed<{ state: 'unconfigured' | 'ok' | 'bad'; badge: string; hin
       return {
         state: 'unconfigured',
         badge: '未连接',
-        hint: '先点「填写参数」填浣熊的公网地址，再点「连接 Muse」',
+        hint: '先在「设置 → 服务」填好公网地址，再点「连接 Muse」',
       }
     }
     return {
@@ -62,7 +61,7 @@ const view = computed<{ state: 'unconfigured' | 'ok' | 'bad'; badge: string; hin
     return {
       state: 'bad',
       badge: '地址不可用',
-      hint: (st?.public_url_detail || '公网地址不可用') + '（点「填写参数」修改）',
+      hint: (st?.public_url_detail || '公网地址不可用') + '（在「设置 → 服务」修改公网地址）',
     }
   }
   const lastUsed = st?.token?.last_used_at ? `上次活动 ${formatRelative(st.token.last_used_at)}` : 'Muse 还没调用过'
@@ -96,7 +95,6 @@ const view = computed<{ state: 'unconfigured' | 'ok' | 'bad'; badge: string; hin
       <RButton v-if="connected" size="sm" variant="ghost" @click="emit('connect')">重新连接</RButton>
       <RButton v-else size="sm" variant="ghost" @click="emit('connect')">连接 Muse</RButton>
       <RButton v-if="connected" size="sm" variant="ghost" @click="emit('disconnect')">断开连接</RButton>
-      <RButton size="sm" variant="ghost" @click="emit('params')">填写参数</RButton>
     </footer>
   </li>
 </template>

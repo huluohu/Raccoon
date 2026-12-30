@@ -39,7 +39,7 @@ describe('MusePanel 组件', () => {
     expect(card.attributes('data-state')).toBe('unconfigured')
     expect(w.find('.int-state-badge').text()).toContain('未连接')
     expect(w.find('.int-glyph').text()).toBe('–')
-    expect(w.find('.int-detail-hint').text()).toContain('先点「填写参数」填浣熊的公网地址')
+    expect(w.find('.int-detail-hint').text()).toContain('先在「设置 → 服务」填好公网地址')
     const labels = w.findAll('button').map((b) => b.text())
     expect(labels.some((l) => l.includes('连接 Muse'))).toBe(true)
     expect(labels.some((l) => l.includes('断开连接'))).toBe(false)
@@ -115,7 +115,7 @@ describe('MusePanel 组件', () => {
       expect(w.find('.int-state-badge').text()).toContain('地址不可用')
       expect(w.find('.int-glyph').text()).toBe('–')
       expect(w.find('.int-detail-hint').text()).toContain('Muse 只连 HTTPS 地址')
-      expect(w.find('.int-detail-hint').text()).toContain('填写参数')
+      expect(w.find('.int-detail-hint').text()).toContain('设置 → 服务')
     }
   })
 
@@ -154,11 +154,9 @@ describe('MusePanel 组件', () => {
     await click('刷新状态')
     await click('重新连接')
     await click('断开连接')
-    await click('填写参数')
     expect(w.emitted('refresh')).toBeTruthy()
     expect(w.emitted('connect')).toBeTruthy()
     expect(w.emitted('disconnect')).toBeTruthy()
-    expect(w.emitted('params')).toBeTruthy()
   })
 
   it('刷新中：按钮置灰并改文案', () => {

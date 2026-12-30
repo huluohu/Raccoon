@@ -195,7 +195,7 @@ docker compose pull && docker compose up -d   # 升级
 
 Muse 的智能体运行在 Meta 云端，所以浣熊需要一个公网可达的 HTTPS 地址（内网或本机地址它连不上）。
 
-先备好两样东西：连接页 Muse 卡片点「**填写参数**」填公网地址（如 `https://raccoon.example.com:98`）；点「**连接 Muse**」拿到访问令牌（只显示这一次）。然后把下面这句话发给 Muse，它会在自己的云端机器上自己完成安装、创建连接器并验证：
+先备好两样东西：在「**设置 → 服务 → 公网地址**」填浣熊的公网地址（如 `https://raccoon.example.com:98`，连接页 Muse 卡片会显示它）；点连接页 Muse 卡片的「**连接 Muse**」拿到访问令牌（只显示这一次）。然后把下面这句话发给 Muse，它会在自己的云端机器上自己完成安装、创建连接器并验证：
 
 ```
 帮我接入浣熊下载器：从 https://github.com/huluohu/Raccoon.git 浅克隆仓库，把其中的 skills/muse-raccoon 目录安装为你的自定义技能 raccoon-downloader，然后严格按它的 SKILL.md 完成接入。需要浣熊公网地址和 API Key 时直接向我要。
