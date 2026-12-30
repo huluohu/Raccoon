@@ -117,17 +117,20 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 
 ### 用户接入步骤（连接页「Muse」卡片）
 
-1. 「设置 → 服务 → 公网地址」→ 填**浣熊公网地址**（`https://域名[:端口]`，须公网可达、证书有效；内网 / 非 HTTPS
-   地址服务端会拒）。
+0. **前置**：浣熊已部署运行（docs/17），且**公网 HTTPS 可达**（域名 + 有效证书 + 反代到浣熊
+   端口；内网 / 非 HTTPS 地址 Muse 的云端连不上，服务端评估也会拒）。
+1. 「设置 → 服务 → 公网地址」→ 填**浣熊公网地址**（`https://域名[:端口]`）。
 2. 「连接 Muse」→ 签发专用令牌（读写、永不过期、可随时撤销；明文只此一次），抽屉里给出三样
    东西：接入地址、给 Muse 的一句话（含真实地址）、令牌。
-3. 在 Muse 对话里粘贴那句话（要它为该地址创建 Custom Connector，Transport: Streamable HTTP，
+3. 在 Muse 对话里粘贴那句话（要它为该地址创建 Custom Connector，Transport: Streamable HTTP,
    Auth: API key），Muse 弹出 API Key 输入框时粘贴令牌。
 4. 抽屉里「测试连接」：从浣熊服务器自己走公网地址把端点打一遍——地址评估 → 不带令牌
    initialize 应 401 → 带临时令牌 200 → tools/list 计数。替用户先排掉反代 / 证书 / 鉴权头被剥掉的坑。
 
-之后用户对 Muse 说「下载 <链接>」，Muse 调 `raccoon_add` 提交、`raccoon_status` 查进度并把结果
-（含失败原因）转述给用户。Muse 没有入站接口，反馈只能由 Muse 拉取，浣熊不能主动回调。
+装了技能（见下节）时，Muse 还会**从自己的云端机器**打一遍 `/mcp` 验证可达（应答 401/405 才继续）
+——那是 Muse 真实要走的网络路径，比浣熊的自检更接近真相。之后用户对 Muse 说「下载 <链接>」，Muse 调
+`raccoon_add` 提交、`raccoon_status` 查进度并把结果（含失败原因）转述给用户。Muse 没有入站接口，
+反馈只能由 Muse 拉取，浣熊不能主动回调。
 
 ### Muse 技能（`skills/muse-raccoon/`）
 

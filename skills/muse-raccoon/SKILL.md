@@ -47,13 +47,31 @@ user actually asked for.
 
 ## Connect (bootstrap)
 
-If the Raccoon tools are not available yet, set the connection up once — and do
+Prerequisite before anything else: the user must actually have Raccoon **deployed
+and publicly reachable over HTTPS**. You are the one who can prove this — your
+cloud machine is on exactly the network path Muse will use. So:
+
+**Step 0 — verify Raccoon is reachable from your own machine.** Once the user
+gives you their public URL:
+
+- `POST <url>/mcp` (no key) must answer **HTTP 401**, and `GET <url>/mcp` must
+  answer **405**. Either of those proves the reverse proxy, certificate, and
+  port forwarding all work, and that the endpoint is Raccoon's MCP.
+- A timeout, DNS error, or connection refused means the public exposure is NOT
+  ready (the instance may be running fine on their LAN — that doesn't count).
+  **Stop here.** Tell the user to fix the public side first (domain + valid
+  certificate + reverse proxy to Raccoon's port, see the repo's deployment
+  guide). Do not create the connector against an unreachable URL, and do not
+  self-download meanwhile.
+
+Only after the reachability check passes, set the connection up once — and do
 it **before performing any download the user asked for**. Never substitute a
 self-download while the connection is being set up:
 
 1. Ask the user for two things:
-   - their **Raccoon public URL** (must be `https://…` and reachable from the
-     internet — Raccoon's "Connections → Muse" card shows and validates it), and
+   - their **Raccoon public URL** (must be `https://…` — Raccoon's
+     "Connections → Muse" card shows it, and it is configured in
+     Raccoon under Settings → 服务), and
    - an **API key**: they get it from the same card via "连接 Muse" (Connect
      Muse), which issues a dedicated key shown only once.
 2. Create a Custom Connector named **Raccoon** for `<public-url>/mcp`,
