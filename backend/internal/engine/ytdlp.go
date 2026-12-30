@@ -1224,6 +1224,9 @@ func platformOf(extractorKey, url string) string {
 		return "kuaishou"
 	case hostMatches(host, "mgtv.com"):
 		return "mgtv"
+	case hostMatches(host, "t.me"), hostMatches(host, "telegram.me"),
+		hostMatches(host, "telegram.dog"):
+		return "telegram"
 	case hostMatches(host, "weixin.qq.com"), hostMatches(host, "channels.weixin.qq.com"),
 		hostMatches(host, "finder.video.qq.com"):
 		return "wechat"

@@ -52,6 +52,7 @@ type Resolution struct {
 	Thumbnail   string
 	Duration    int64    // 秒（0=未知）
 	MediaURL    string   // 媒体直链（优先无水印/免费最高档）
+	MediaURLs   []string // 全部媒体直链（组图/多视频帖；单媒体时与 MediaURL 一致）
 	AiredAt     int64    // 发布时间 unix 秒（0=未知）
 	Qualities   []string // 可用免费档位名（空=该平台不区分档位）
 	IsImageSet  bool     // 图集形态（本层不支持下载，仅用于错误提示）
@@ -69,4 +70,6 @@ var (
 	ErrUpstream = errors.New("上游服务异常")
 	// ErrNotDouyin 非本平台链接（防误路由）。
 	ErrNotDouyin = errors.New("非抖音链接")
+	// ErrNotTelegram 非 Telegram 频道帖子链接（防误路由）。
+	ErrNotTelegram = errors.New("非 Telegram 频道帖子链接")
 )

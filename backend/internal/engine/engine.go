@@ -19,13 +19,14 @@ import (
 type Set struct {
 	YTDLP      *YTDLP
 	GalleryDL  *GalleryDL
-	WeChat     *WeChatEngine  // 微信视频号（分享链接元数据 + finder 直链下载）
-	Douyin     *DouyinEngine  // 抖音（自研解析 internal/resolve）
-	MGTV       *MgtvEngine    // 芒果TV（自研解析，免费内容免登录）
-	Tencent    *TencentEngine // 腾讯视频（自研解析，免费内容免登录）
-	FFmpegBin  string         // 可为空（降级）
-	FFprobeBin string         // 可为空（降级）；由 NewSet 自动探测，与 ffmpeg 同目录
-	ffmpegErr  error          // 缓存 ffmpeg 自检结果
+	WeChat     *WeChatEngine   // 微信视频号（分享链接元数据 + finder 直链下载）
+	Douyin     *DouyinEngine   // 抖音（自研解析 internal/resolve）
+	MGTV       *MgtvEngine     // 芒果TV（自研解析，免费内容免登录）
+	Tencent    *TencentEngine  // 腾讯视频（自研解析，免费内容免登录）
+	Telegram   *TelegramEngine // Telegram 频道帖子（自研解析 embed 公开页）
+	FFmpegBin  string          // 可为空（降级）
+	FFprobeBin string          // 可为空（降级）；由 NewSet 自动探测，与 ffmpeg 同目录
+	ffmpegErr  error           // 缓存 ffmpeg 自检结果
 	ffmpedDone bool
 }
 
@@ -47,6 +48,7 @@ func NewSet(ytdlpBin, ffmpegBin string) *Set {
 		Douyin:     NewDouyinEngine(ytdlp),
 		MGTV:       NewMgtvEngine(ytdlp),
 		Tencent:    NewTencentEngine(ytdlp),
+		Telegram:   NewTelegramEngine(ytdlp),
 		FFmpegBin:  ffmpegBin,
 		FFprobeBin: ffprobeBin,
 	}
@@ -97,6 +99,10 @@ func (s *Set) EngineFor(rawURL string) Engine {
 	// 腾讯视频单集页：自研解析（免登录拿免费档 m3u8 + 真实标题）；系列页回退 yt-dlp。
 	if s.Tencent != nil && resolve.IsQQVideoURL(rawURL) {
 		return s.Tencent
+	}
+	// Telegram 频道帖子：自研解析 embed 公开页；频道主页/邀请链接回退 yt-dlp。
+	if s.Telegram != nil && resolve.IsTelegramURL(rawURL) {
+		return s.Telegram
 	}
 	if IsGalleryURL(rawURL) {
 		return s.GalleryDL

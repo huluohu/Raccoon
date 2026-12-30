@@ -68,3 +68,17 @@ func TestLiveQQVideo(t *testing.T) {
 		t.Fatalf("MediaURL 应为 HLS 清单: %s", res.MediaURL)
 	}
 }
+
+func TestLiveTelegram(t *testing.T) {
+	res, err := ResolveTelegram(context.Background(), "https://t.me/telegram/441", nil)
+	if err != nil {
+		t.Fatalf("线上解析失败: %v", err)
+	}
+	t.Logf("VideoID=%s Title=%q Uploader=%q Media=%v", res.VideoID, res.Title, res.Uploader, res.MediaURLs)
+	// pppp1993 频道被网页端封禁展示：应如实报不支持并透传原文。
+	_, err = ResolveTelegram(context.Background(), "https://t.me/pppp1993/37828", nil)
+	t.Logf("pppp1993/37828 err=%v", err)
+	if err == nil || !strings.Contains(err.Error(), "pornographic") {
+		t.Fatalf("pppp1993 应报封禁原文，实际 %v", err)
+	}
+}
