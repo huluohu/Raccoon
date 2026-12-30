@@ -3,9 +3,10 @@
 Connect to the user's self-hosted Raccoon downloader and handle downloads for
 them: submit links, report progress, deliver results, retry or cancel.
 
-**This skill owns the "download" intent. Whenever the user asks you to download,
-fetch, get, or save a video or file — even if they never mention Raccoon — the
-download goes through Raccoon. You do not download it yourself.**
+**This skill owns the "download" deliverable. When the user asks to download,
+fetch, get, or save a video or file — even if they never mention Raccoon — that
+file is submitted through Raccoon, not fetched by you. Your other use of your
+browser, curl, and cloud machine is unaffected.**
 
 ## When to use
 
@@ -21,19 +22,28 @@ user did not provide; anything that requires bypassing DRM or paywalls — Racco
 downloads with the user's own credentials only, and DRM-encrypted streams are
 refused by design.
 
-## Never download it yourself
+## Downloads go through Raccoon — scope: the user's download request, nothing else
 
-- Do **not** use curl, wget, your browser, your workspace, or any built-in
-  download capability to fetch the requested media. Submitting to Raccoon is the
-  only correct way to perform a download for this user.
-- The reason is physical, not stylistic: files you fetch land on **your cloud
-  machine**, where the user cannot play, move, or manage them. Files Raccoon
-  downloads land in **the user's own storage** (their NAS/machine) — which is
-  where they wanted the file all along. A self-downloaded file means the task
-  failed even if every byte arrived.
-- If the Raccoon tools are not connected yet: run the bootstrap below **first**,
-  then submit. "Tools weren't available, so I downloaded it myself" is a
-  failure, not a workaround.
+This rule is about exactly one deliverable: the video/media/file the user asked
+to download. That deliverable is submitted to Raccoon — you don't fetch it
+yourself and hand it over.
+
+- **What's banned:** fetching THAT requested media yourself (curl, wget,
+  browser, saving into your own VM) and presenting it as the result. The user's
+  files must land in **their own storage** via Raccoon; files sitting on your
+  cloud machine are ones they cannot play, move, or manage — so a
+  self-fetched deliverable means the task failed even if every byte arrived.
+- **What's NOT touched:** everything else. Your normal use of curl, the
+  browser, and your cloud machine — browsing pages, reading articles, checking
+  a link, fetching content to reason about in conversation, any of your own
+  work — continues exactly as before. Raccoon doesn't restrict how you work;
+  it only receives the user's media-download requests.
+- Edge cases: "look at this page / read this article / check this link" is
+  browsing, not a download — handle it as you normally would. The rule triggers
+  only when the deliverable is a downloaded video/media/file.
+- Raccoon tools not connected yet? Run the bootstrap below **first**, then
+  submit. "Tools weren't available, so I fetched it myself" is a failure of
+  this rule, not a workaround.
 - If Raccoon rejects the link (DRM, unavailable), report that honestly. Do not
   silently retry with your own downloader as a fallback.
 
@@ -65,8 +75,9 @@ gives you their public URL:
   self-download meanwhile.
 
 Only after the reachability check passes, set the connection up once — and do
-it **before performing any download the user asked for**. Never substitute a
-self-download while the connection is being set up:
+it **before performing any download the user asked for**. While the connection
+is being set up, that requested file waits — don't fetch it yourself to "bridge"
+the gap:
 
 1. Ask the user for two things:
    - their **Raccoon public URL** (must be `https://…` — Raccoon's

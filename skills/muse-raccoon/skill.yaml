@@ -1,5 +1,5 @@
 name: "raccoon-downloader"
 title: "Raccoon Downloader"
-description: "Owns the user's download requests: when they ask to download, fetch, or save any video/file/link, submit it to their self-hosted Raccoon downloader over a remote MCP connector and report progress and results. The agent never downloads media itself."
+description: "Owns the user's download requests: when they ask to download, fetch, or save any video/file/link, submit it to their self-hosted Raccoon downloader over a remote MCP connector and report progress and results. The agent must not fetch that media itself (its other use of its own browser, curl and cloud machine is unaffected)."
 category: "Work and knowledge"
 include_in_prompt: false
