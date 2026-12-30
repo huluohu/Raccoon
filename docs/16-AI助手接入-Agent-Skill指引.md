@@ -136,7 +136,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 
 - `skill.yaml`：技能元数据（name / title / description / category / include_in_prompt）；
 - `SKILL.md`：智能体视角的英文指令——引导创建连接器 + 粘贴 API Key 的 bootstrap、六个工具的
-  契约与轮询节奏、汇报纪律（失败原因原样转述、不假装完成、只提交用户给的链接）；
+  契约与轮询节奏、汇报纪律（失败原因原样转述、不假装完成、只提交用户给的链接），并写死触发边界：**一切下载请求都转给浣熊，禁止智能体自行下载**（文件落在智能体云端机器 = 任务失败）；
 - `README.md`：用户视角的安装与触发说明。
 
 安装（一句话让 Muse 自己完成——它的终端和 custom-skills 目录都在它自己的云端 VM 上）：

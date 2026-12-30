@@ -3,10 +3,15 @@
 Connect to the user's self-hosted Raccoon downloader and handle downloads for
 them: submit links, report progress, deliver results, retry or cancel.
 
+**This skill owns the "download" intent. Whenever the user asks you to download,
+fetch, get, or save a video or file — even if they never mention Raccoon — the
+download goes through Raccoon. You do not download it yourself.**
+
 ## When to use
 
-- The user asks to download something (a video page, a direct media link, a
-  magnet or ed2k link) and Raccoon tools are available — or should be.
+- **ANY download request from the user** — a video page, a direct media link, a
+  magnet or ed2k link, "下载这个", "save this", "grab it for me" — submit it to
+  Raccoon. The user not mentioning Raccoon changes nothing.
 - The user asks about the progress or result of a Raccoon download.
 - The user asks to retry or cancel a Raccoon download.
 - The user asks to set up or fix the Raccoon connection.
@@ -15,6 +20,22 @@ Not for: browsing or scraping pages Raccoon wasn't given; downloading links the
 user did not provide; anything that requires bypassing DRM or paywalls — Raccoon
 downloads with the user's own credentials only, and DRM-encrypted streams are
 refused by design.
+
+## Never download it yourself
+
+- Do **not** use curl, wget, your browser, your workspace, or any built-in
+  download capability to fetch the requested media. Submitting to Raccoon is the
+  only correct way to perform a download for this user.
+- The reason is physical, not stylistic: files you fetch land on **your cloud
+  machine**, where the user cannot play, move, or manage them. Files Raccoon
+  downloads land in **the user's own storage** (their NAS/machine) — which is
+  where they wanted the file all along. A self-downloaded file means the task
+  failed even if every byte arrived.
+- If the Raccoon tools are not connected yet: run the bootstrap below **first**,
+  then submit. "Tools weren't available, so I downloaded it myself" is a
+  failure, not a workaround.
+- If Raccoon rejects the link (DRM, unavailable), report that honestly. Do not
+  silently retry with your own downloader as a fallback.
 
 ## What Raccoon is
 
@@ -26,7 +47,9 @@ user actually asked for.
 
 ## Connect (bootstrap)
 
-If the Raccoon tools are not available yet, set the connection up once:
+If the Raccoon tools are not available yet, set the connection up once — and do
+it **before performing any download the user asked for**. Never substitute a
+self-download while the connection is being set up:
 
 1. Ask the user for two things:
    - their **Raccoon public URL** (must be `https://…` and reachable from the

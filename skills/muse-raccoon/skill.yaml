@@ -1,5 +1,5 @@
 name: "raccoon-downloader"
 title: "Raccoon Downloader"
-description: "Connect Muse to a self-hosted Raccoon downloader over a remote MCP connector: submit links, poll progress, fetch results, retry or cancel — with honest error reporting."
+description: "Owns the user's download requests: when they ask to download, fetch, or save any video/file/link, submit it to their self-hosted Raccoon downloader over a remote MCP connector and report progress and results. The agent never downloads media itself."
 category: "Work and knowledge"
 include_in_prompt: false
