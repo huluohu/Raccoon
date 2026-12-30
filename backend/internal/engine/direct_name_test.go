@@ -19,13 +19,27 @@ func TestDirectNameTmpl(t *testing.T) {
 		{"a/b\\c\x00d", "v1", "a_b_c_d [v1].%(ext)s"},
 		// 空标题：兜底用平台前缀，避免模板里出现空段
 		{"", "v2", "video [v2].%(ext)s"},
-		// 超长标题截 120（与 worker 既有口径一致）
-		{makeLong(200), "v3", makeLong(120) + " [v3].%(ext)s"},
+		// 超长中文标题按字节截断：预算 200-len(" [v3].")-16=177 字节=59 字
+		{makeLong(200), "v3", makeLong(59) + " [v3].%(ext)s"},
 	}
 	for _, c := range cases {
 		if got := directNameTmpl(c.title, c.id); got != c.want {
 			t.Errorf("directNameTmpl(%q,%q) = %q，期望 %q", c.title, c.id, got, c.want)
 		}
+	}
+}
+
+// TestDirectNameTmplLongTitle 微信视频号长标题实锤用例：整段文案当标题，
+// 截断后文件名组件（含扩展名与 .part 预留）不得超 200 字节，唯一后缀保留。
+func TestDirectNameTmplLongTitle(t *testing.T) {
+	title := "《关中吟》最厉害的地方，不是它写了多少东西。是它舍得留白。没有歌词，所以你把自己的事填进去。游子填的是路，老人填的是等人，你填的可能只是一个很久没回去的地方。它不替你说话，但它给你留了一个可以放话的位置。#北极星计划#关中吟#并肩激励计划"
+	got := directNameTmpl(title, "0123456789abcdef")
+	name := got[:len(got)-len("%(ext)s")] + "mp4.part"
+	if len(name) > 200 {
+		t.Errorf("文件名 %d 字节超 200：%q", len(name), name)
+	}
+	if want := " [0123456789abcdef].mp4.part"; name[len(name)-len(want):] != want {
+		t.Errorf("唯一后缀丢失：%q", name)
 	}
 }
 

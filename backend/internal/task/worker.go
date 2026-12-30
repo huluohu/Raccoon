@@ -148,7 +148,7 @@ func (w *Worker) Run(ctx context.Context, t *store.Task) {
 	opts := engine.DownloadOpts{
 		Format:         w.formatSelector(t.Quality),
 		SaveDir:        saveDir,
-		NameTmpl:       "%(title).120s [%(id)s].%(ext)s",
+		NameTmpl:       "%(title).160B [%(id)s].%(ext)s",
 		Cookies:        cookieFile,
 		YuanbaoCookies: yuanbaoFile,
 		HTTPProxy:      proxy,
@@ -1149,7 +1149,7 @@ func (w *Worker) fetchMediaDirect(ctx context.Context, t *store.Task, res *engin
 		}
 	}
 	base := strings.TrimSuffix(filepath.Base(t.URL), filepath.Ext(t.URL))
-	name := fmt.Sprintf("%s [%s].mp4", sanitizeFileName(res.Title, 120), base)
+	name := fmt.Sprintf("%s [%s].mp4", sanitizeFileName(res.Title, 160), sanitizeFileName(base, 24))
 	dst := filepath.Join(saveDir, name)
 	_ = w.mgr.st.AppendEvent(t.ID, "info", "media_direct_start",
 		"改用直链方式获取媒体（Referer 指向媒体源）", "")
@@ -1218,7 +1218,8 @@ func manifestSources(formats []engine.FormatInfo) (video, audio string) {
 	return video, audio
 }
 
-// sanitizeFileName 文件名清洗（去掉路径分隔符与控制字符，截断到 n 个字符）。
+// sanitizeFileName 文件名清洗（去掉路径分隔符与控制字符，按字节截断到 n，
+// 不切断多字节字符——文件系统按字节计上限，按字符截中文标题会超限）。
 func sanitizeFileName(s string, n int) string {
 	s = strings.Map(func(r rune) rune {
 		switch r {
@@ -1234,9 +1235,15 @@ func sanitizeFileName(s string, n int) string {
 	if s == "" {
 		s = "media"
 	}
-	runes := []rune(s)
-	if len(runes) > n {
-		s = string(runes[:n])
+	if len(s) > n {
+		cut := 0
+		for i := range s {
+			if i > n {
+				break
+			}
+			cut = i
+		}
+		s = strings.TrimSpace(s[:cut])
 	}
 	return s
 }
