@@ -5,6 +5,8 @@ import (
 	"embed"
 	"io/fs"
 	"net/http"
+	"regexp"
+	"strings"
 )
 
 //go:embed dist
@@ -27,4 +29,25 @@ func FileServer() (http.Handler, error) {
 // IndexHTML 读取 SPA 入口（fallback 用）。
 func IndexHTML() ([]byte, error) {
 	return distFS.ReadFile("dist/index.html")
+}
+
+var assetRefRe = regexp.MustCompile(`(?:src|href)="(/assets/[^"]+)"`)
+
+// MissingAssets 返回 index.html 引用但 embed 里不存在的静态资源。
+// 2026-12-31 白屏事故：只换二进制发镜像时漏跑前端构建，dist 里只有
+// 入库的 index.html、assets 被 gitignore 没进 embed，页面引用不存在的
+// JS/CSS 直接白屏。启动自检用它把这类坏构建喊出来，不许静默白屏。
+func MissingAssets() []string {
+	idx, err := IndexHTML()
+	if err != nil {
+		return []string{"index.html"}
+	}
+	var missing []string
+	for _, m := range assetRefRe.FindAllSubmatch(idx, -1) {
+		p := strings.TrimPrefix(string(m[1]), "/")
+		if _, err := distFS.Open("dist/" + p); err != nil {
+			missing = append(missing, string(m[1]))
+		}
+	}
+	return missing
 }

@@ -76,6 +76,9 @@ func New(cfg *config.Config, st *store.Store, logger *logx.Logger) (*Server, err
 		return nil, err
 	}
 	s := &Server{cfg: cfg, log: logger, store: st, router: NewRouter(RequestID, Recover), start: time.Now(), webFS: sub, done: make(chan struct{})}
+	if missing := web.MissingAssets(); len(missing) > 0 {
+		logger.Error("前端静态资源缺失，页面将无法打开（构建时漏跑前端构建？make web-build 后重新编译）", map[string]any{"missing": strings.Join(missing, ",")})
+	}
 	s.loginLimiter = NewLimiter(time.Minute, 5)
 	s.parseLimiter = NewLimiter(time.Minute, 20)
 	s.router.SetErrorHandler(httpx.WriteErr)
@@ -227,12 +230,27 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) error {
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		return httpx.NotFound("接口不存在")
 	}
+	// /assets/* 是构建产物，缺失必须 404：fallback 到 index.html 会让
+	// 浏览器把 HTML 当 JS/CSS 执行，静默白屏（2026-12-31 线上实锤）。
+	if strings.HasPrefix(r.URL.Path, "/assets/") {
+		if f, err := s.webFS.Open(strings.TrimPrefix(r.URL.Path, "/")); err == nil {
+			f.Close()
+			http.FileServer(http.FS(s.webFS)).ServeHTTP(w, r)
+			return nil
+		}
+		return httpx.NotFound("静态资源不存在")
+	}
 	fileServer := http.FileServer(http.FS(s.webFS))
-	// 文件存在则直出，否则 SPI history 回 index.html。
+	// 文件存在则直出，否则 SPA history 回 index.html。
 	if f, err := s.webFS.Open(strings.TrimPrefix(r.URL.Path, "/")); err == nil {
 		f.Close()
 		fileServer.ServeHTTP(w, r)
 		return nil
+	}
+	// 静态资源缺失必须 404：fallback 回 index.html 会让浏览器把 HTML
+	// 当 JS 模块解析，白屏且控制台报错误导（2026-12-31 白屏事故）。
+	if strings.HasPrefix(r.URL.Path, "/assets/") || strings.Contains(filepath.Base(r.URL.Path), ".") {
+		return httpx.NotFound("静态资源不存在")
 	}
 	idx, err := web.IndexHTML()
 	if err != nil {
