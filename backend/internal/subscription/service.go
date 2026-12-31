@@ -69,7 +69,7 @@ func (s *Service) checkDue(ctx context.Context) {
 					s.log.Error("订阅检查 panic 已恢复", map[string]any{"sub_id": sub.ID, "panic": fmt.Sprint(rec)})
 				}
 			}()
-			_ = s.CheckOne(ctx, sub)
+			_, _ = s.CheckOne(ctx, sub)
 		}(sub)
 	}
 }
