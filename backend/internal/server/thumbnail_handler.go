@@ -16,6 +16,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/huluohu/raccoon/internal/engine"
 	"github.com/huluohu/raccoon/internal/httpx"
+	"github.com/huluohu/raccoon/internal/netguard"
 )
 
 // handleTaskThumbnail 任务缩略图（GET /api/v1/tasks/:id/thumbnail）。
@@ -37,6 +39,13 @@ func (s *Server) handleTaskThumbnail(w http.ResponseWriter, r *http.Request) err
 	src := strings.TrimSpace(t.Thumbnail)
 	if src == "" {
 		return httpx.NotFound("该任务没有缩略图")
+	}
+	// 缩略图 URL 来自远端站点元数据（任务解析结果写库），属不可信输入：
+	// 过最严格一档出站校验（域名必须解析且所有解析结果为公网地址），
+	// 不合格直接 404——既不代理也不 302 兜底给浏览器，否则内网探测只是
+	// 从服务端换到用户浏览器继续。（2026-12-31 安全审查修，与媒体直取同档）
+	if err := netguard.ValidateMedia(src); err != nil {
+		return httpx.NotFound("缩略图地址不可用")
 	}
 
 	cachePath := s.thumbnailCachePath(t.ID, src)
@@ -122,21 +131,31 @@ func (s *Server) downloadThumbnail(ctx context.Context, src string) ([]byte, err
 
 // thumbClient 出站客户端：配了代理就走代理（与解析/下载同一出口口径）。
 func (s *Server) thumbClient() *http.Client {
+	client := &http.Client{Timeout: 20 * time.Second}
+	// 每一跳重定向都过 netguard 复查：默认 Client 自动跟随重定向且不校验，
+	// 「公网封面 URL 302 → 169.254.169.254」这种链会被直接放进来。
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return fmt.Errorf("重定向次数过多")
+		}
+		if err := netguard.Validate(req.URL.String(), netguard.Options{ResolveDNS: true, Timeout: 3 * time.Second}); err != nil {
+			return fmt.Errorf("重定向指向不安全地址: %w", err)
+		}
+		return nil
+	}
 	raw := strings.TrimSpace(s.cfg.GetString("net.proxy"))
 	if raw == "" {
-		return &http.Client{Timeout: 20 * time.Second}
+		return client
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return &http.Client{Timeout: 20 * time.Second}
+		return client
 	}
 	// Go 的 net/http 认 socks5（不认 socks5h：它没有「让代理解析域名」的开关），
 	// 这里把 socks5h 降级成 socks5，其余原样。
 	if u.Scheme == "socks5h" {
 		u.Scheme = "socks5"
 	}
-	return &http.Client{
-		Transport: &http.Transport{Proxy: http.ProxyURL(u)},
-		Timeout:   20 * time.Second,
-	}
+	client.Transport = &http.Transport{Proxy: http.ProxyURL(u)}
+	return client
 }

@@ -109,7 +109,7 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return httpx.Internal("创建会话失败")
 	}
-	s.setSessionCookie(w, sid, sessionTTL)
+	s.setSessionCookie(w, r, sid, sessionTTL)
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
 		"user":       u,
 		"csrf_token": csrf,
@@ -164,9 +164,9 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) error {
 	}
 	_ = s.store.TouchLogin(u.ID)
 	if req.Remember {
-		s.setSessionCookie(w, sid, sessionTTL)
+		s.setSessionCookie(w, r, sid, sessionTTL)
 	} else {
-		s.setSessionCookie(w, sid, 0) // Max-Age=0：浏览器会话 Cookie，关浏览器即失效
+		s.setSessionCookie(w, r, sid, 0) // Max-Age=0：浏览器会话 Cookie，关浏览器即失效
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"user":       u,
@@ -294,7 +294,10 @@ func validateUserFields(username, password string) error {
 
 // setSessionCookie 种会话 Cookie。maxAge>0 持久化 Cookie（保持登录 30 天）；
 // maxAge==0 会话 Cookie（浏览器关闭即失效）；统一 SameSite=Lax 防跨站携带。
-func (s *Server) setSessionCookie(w http.ResponseWriter, sid string, maxAge time.Duration) {
+// Secure 按当次请求自动判定（TLS 直连或反代 X-Forwarded-Proto: https）：
+// 本地 http 不置 Secure 否则 Cookie 不生效（2026-12-31 安全审查补）。
+func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, sid string, maxAge time.Duration) {
+	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    sid,
@@ -302,7 +305,7 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, sid string, maxAge time
 		MaxAge:   int(maxAge.Seconds()),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		// Secure 由部署层（HTTPS 反代）决定；本地 http 不置 Secure 否则不生效。
+		Secure:   secure,
 	})
 }
 

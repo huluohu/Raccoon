@@ -140,7 +140,7 @@ func (s *Server) handleTaskParentCreate(w http.ResponseWriter, r *http.Request) 
 		return httpx.Validation("单次最多创建 200 个子任务")
 	}
 	for _, it := range req.Items {
-		if err := validateOutboundURL(it.URL); err != nil {
+		if err := validateSubmitURL(r.Context(), it.URL); err != nil {
 			return err
 		}
 	}

@@ -206,23 +206,31 @@ func (s *Server) handleTasksCreate(w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
-// validateSubmitItems 提交入口的两层 SSRF 防护（docs/04 §5），REST 创建与远程 MCP 的
-// raccoon_add 共用——MCP 是同一个任务系统的另一个入口，闸门必须同一道。
-func validateSubmitItems(ctx context.Context, items []submitItemJSON) error {
-	// SSRF 防护第一层：协议白名单 + 私网/环回拒绝 + 域名解析后复核。
-	for _, it := range items {
-		if err := validateOutboundURL(it.URL); err != nil {
-			return err
+// validateSubmitURL 单条提交 URL 的两层 SSRF 防护（docs/04 §5）：
+// 第一层协议白名单 + 私网/环回拒绝 + 域名解析后复核；第二层重定向逐跳复查。
+//
+// 2026-12-31 安全审查收口：此前只有 REST 创建与 MCP 走全两层，TG / 微信 /
+// ClawBot / 批量父子任务只做第一层——入口 URL 是公网地址，不代表链路终点
+// 也是，一个 302 就能把服务端带到 169.254.169.254（云元数据）或本机管理
+// 端口去。所有提交通道必须同一道闸。磁力/ed2k 没有 HTTP 链路（真正去拉
+// 种子的是 qB/115），不查重定向。
+func validateSubmitURL(ctx context.Context, raw string) error {
+	if err := validateOutboundURL(raw); err != nil {
+		return err
+	}
+	if !engine.IsMagnet(raw) && !amule.IsEd2kLink(raw) {
+		if err := netguard.CheckRedirectChain(ctx, raw, netguard.DefaultMaxRedirects); err != nil {
+			return httpx.Validation("链接重定向到不安全地址（防 SSRF）：" + err.Error())
 		}
-		// SSRF 防护第二层：重定向逐跳复查（≤5 跳）。
-		//
-		// 入口 URL 是公网地址，不代表链路终点也是——一个 302 就能把服务端
-		// 带到 169.254.169.254（云元数据）或本机管理端口去。
-		// 磁力没有 HTTP 链路（真正去拉种子的是 qB/115），不查重定向。
-		if !engine.IsMagnet(it.URL) && !amule.IsEd2kLink(it.URL) {
-			if err := netguard.CheckRedirectChain(ctx, it.URL, netguard.DefaultMaxRedirects); err != nil {
-				return httpx.Validation("链接重定向到不安全地址（防 SSRF）：" + err.Error())
-			}
+	}
+	return nil
+}
+
+// validateSubmitItems 批量条目逐个过闸（REST 创建与远程 MCP 的 raccoon_add）。
+func validateSubmitItems(ctx context.Context, items []submitItemJSON) error {
+	for _, it := range items {
+		if err := validateSubmitURL(ctx, it.URL); err != nil {
+			return err
 		}
 		// 任务级代理也要校验：此前零校验，认证用户可以把代理指向内网/云元数据地址，
 		// 让引擎替他把请求发过去（出站跳板）。私网代理是正当用法，所以只禁链路本地。

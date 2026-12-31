@@ -68,7 +68,7 @@ type Server struct {
 	clawbotLogins      *ilinkbot.LoginManager // 扫码授权会话（服务端持有 35s 长轮询）
 	clawbotBot         *ilinkbot.Bot
 	clawbotCancel      context.CancelFunc
-	clawbotStale       atomic.Bool // bot_token 被服务端判失效（需重新扫码授权）
+	clawbotStale       atomic.Bool  // bot_token 被服务端判失效（需重新扫码授权）
 	clawbotLastInbound atomic.Int64 // 最近一次收到消息的时间戳（秒，状态页展示）
 }
 
@@ -137,7 +137,17 @@ func (s *Server) registerRoutes() {
 }
 
 // Handler 返回 http.Handler。
-func (s *Server) Handler() http.Handler { return s.router }
+func (s *Server) Handler() http.Handler {
+	// 安全响应头（2026-12-31 安全审查补）：全站同源、无第三方嵌入，
+	// 以下默认值不影响任何功能；HSTS 由 HTTPS 反代层负责。
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "same-origin")
+		s.router.ServeHTTP(w, r)
+	})
+}
 
 // SetRestartFunc 注入让出重启回调（main 注入：退出进程由编排器拉起）。
 func (s *Server) SetRestartFunc(fn func()) { s.restartFn = fn }
@@ -219,12 +229,12 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) handleSystemInfo(w http.ResponseWriter, r *http.Request) error {
+	// 不回 data_dir（2026-12-31 安全审查：服务器路径不给未鉴权探针）。
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"version":  version,
-		"go":       runtime.Version(),
-		"arch":     runtime.GOOS + "/" + runtime.GOARCH,
-		"uptime":   int64(time.Since(s.start).Seconds()),
-		"data_dir": s.cfg.GetString("storage.data_dir"),
+		"version": version,
+		"go":      runtime.Version(),
+		"arch":    runtime.GOOS + "/" + runtime.GOARCH,
+		"uptime":  int64(time.Since(s.start).Seconds()),
 	})
 	return nil
 }

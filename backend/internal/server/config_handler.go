@@ -347,6 +347,14 @@ func (s *Server) handleConfigHistory(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return httpx.Internal("配置历史查询失败")
 	}
+	// 敏感项脱敏：GET /config、diag、rollback 对 Sensitive 项全都打码/拒绝，
+	// 历史接口此前原样回 value_json，密钥历史明文可被任何已登录会话读走
+	//（2026-12-31 安全审查修）。
+	for i := range items {
+		if meta, ok := config.SettingMeta(items[i].Key); ok && meta.Sensitive {
+			items[i].ValueJSON = "（敏感项，历史值已隐藏）"
+		}
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 	return nil
 }

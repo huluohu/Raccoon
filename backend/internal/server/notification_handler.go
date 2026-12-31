@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/huluohu/raccoon/internal/httpx"
+	"github.com/huluohu/raccoon/internal/netguard"
 	"github.com/huluohu/raccoon/internal/store"
 	"github.com/huluohu/raccoon/internal/tgbot"
 )
@@ -103,6 +104,12 @@ func (s *Server) notify(kind, severity, title, body, taskID string) {
 func (s *Server) notifyWebhook(kind, severity, title, body, taskID string) {
 	hook := strings.TrimSpace(s.cfg.GetString("notify.webhook_url"))
 	if hook == "" {
+		return
+	}
+	// 出站闸（2026-12-31 安全审查补）：与连接测试同一口径——内网放行
+	//（自建聚合常在局域网），回环/链路本地（云元数据端点）拒绝。
+	if err := netguard.Validate(hook, netguard.Options{AllowPrivate: true}); err != nil {
+		s.log.Warn("Webhook 通知地址被出站闸拦截", map[string]any{"err": err.Error()})
 		return
 	}
 	go func() {

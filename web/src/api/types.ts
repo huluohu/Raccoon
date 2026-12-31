@@ -5,7 +5,7 @@ export interface SystemInfo {
   go: string
   arch: string
   uptime: number
-  data_dir: string
+  data_dir?: string // 历史字段：服务端已不再返回（服务器路径不对未鉴权面暴露）
 }
 
 export interface HealthCheck {

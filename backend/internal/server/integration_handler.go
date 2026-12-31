@@ -209,8 +209,8 @@ func (h *tgHandler) OnStart(ctx context.Context, chatID int64, user *tgbot.User)
 }
 
 func (h *tgHandler) OnAdd(ctx context.Context, chatID int64, user *tgbot.User, url string) (string, error) {
-	// 复用 Web 的同一提交路径（同一套校验：SSRF 白名单、去重、引擎可用性）。
-	if err := validateOutboundURL(url); err != nil {
+	// 复用 Web 的同一提交路径（同一套校验：SSRF 两层闸、去重、引擎可用性）。
+	if err := validateSubmitURL(ctx, url); err != nil {
 		return "", err
 	}
 	results, err := h.srv.tasks.Submit([]task.SubmitItem{{URL: url}}, task.SourceTelegram, strconv.FormatInt(chatID, 10))
@@ -238,7 +238,7 @@ func (h *tgHandler) OnAddBatch(ctx context.Context, chatID int64, user *tgbot.Us
 	var sb strings.Builder
 	ok, dup, fail := 0, 0, 0
 	for _, u := range urls {
-		if err := validateOutboundURL(u); err != nil {
+		if err := validateSubmitURL(ctx, u); err != nil {
 			fail++
 			sb.WriteString("\n✕ " + u + "：" + err.Error())
 			continue
@@ -490,7 +490,10 @@ func (s *Server) handleWeChatMessage(w http.ResponseWriter, r *http.Request) err
 	timestamp := q.Get("timestamp")
 	nonce := q.Get("nonce")
 
-	if token != "" && !wechat.VerifySignature(token, timestamp, nonce, signature) {
+	// 与 GET 接入校验同口径：token 未配置=403（2026-12-31 安全审查修：
+	// 旧条件 `token != "" && !Verify` 在未配置 token 时整段跳过校验，
+	// 公网任何人都能借这个端点向下载队列提交任务）。
+	if token == "" || !wechat.VerifySignature(token, timestamp, nonce, signature) {
 		http.Error(w, "Forbidden: signature verification failed", http.StatusForbidden)
 		return nil
 	}
@@ -529,12 +532,12 @@ func (s *Server) handleWeChatMessage(w http.ResponseWriter, r *http.Request) err
 	}
 
 	// SSRF 校验：微信转发的是**聊天内容**（外部输入），不能因为入口是
-	// webhook 就跳过校验——Telegram 路径是有的（validateOutboundURL）。
-	// 少这一步等于给微信通道开了个内网探测的口子（云元数据端点等）。
+	// webhook 就跳过校验。与 Web 提交同一道两层闸（2026-12-31 收口：
+	// 此前只做第一层，302 跳内网在这条通道不预检）。
 	var items []task.SubmitItem
 	var rejected []string
 	for _, u := range urls {
-		if err := validateOutboundURL(u); err != nil {
+		if err := validateSubmitURL(r.Context(), u); err != nil {
 			rejected = append(rejected, u+"："+err.Error())
 			continue
 		}
@@ -736,11 +739,12 @@ func (s *Server) handleClawbotInbound(from, text, contextToken string) {
 	if len(urls) == 0 {
 		return
 	}
-	// SSRF 校验：微信消息是外部输入，与公众号/TG 通道同一道闸。
+	// SSRF 校验：微信消息是外部输入，与 Web/TG/公众号通道同一道两层闸
+	// （2026-12-31 收口：此前只做第一层）。
 	var items []task.SubmitItem
 	var rejected []string
 	for _, u := range urls {
-		if err := validateOutboundURL(u); err != nil {
+		if err := validateSubmitURL(context.Background(), u); err != nil {
 			rejected = append(rejected, u+"："+err.Error())
 			continue
 		}
