@@ -78,6 +78,12 @@ RUN set -e; \
     # 44 字节级 digest 差异），日志无保留价值，写完即删。aux-cache 同理（ldconfig
     # 缓存的二进制里嵌运行时刻，解包实测），alternatives.log 也是文本时刻日志。
     rm -f /var/log/apt/history.log /var/log/apt/term.log /var/log/dpkg.log; \
+    # eipp.log.xz 里嵌 APT-ID（包索引序号，随 Debian 仓库同步递增），解包
+    # 1.0.63/1.0.64 两版该层逐文件 diff：唯一漂移文件就是它（40 处 APT-ID
+    # 各 +1），导致 Chrome 库层每版 digest 变、用户多拉 7.4MB。apt 日志一并删。
+    # fontconfig 缓存/日志同理（运行时首扫自动重建，字体层已有先例）。
+    rm -f /var/log/apt/eipp.log.xz /var/log/fontconfig.log; \
+    rm -rf /var/cache/fontconfig; \
     rm -f /var/log/alternatives.log /var/cache/ldconfig/aux-cache; \
     find / -xdev -newer /tmp/.ts -exec touch -h -d @946684800 {} + 2>/dev/null || true; \
     rm -f /tmp/.ts
@@ -99,6 +105,12 @@ RUN set -e; \
     rm -rf /var/lib/apt/lists/*; \
     rm -f /var/cache/apt/pkgcache.bin /var/cache/apt/srcpkgcache.bin; \
     rm -f /var/log/apt/history.log /var/log/apt/term.log /var/log/dpkg.log; \
+    # eipp.log.xz 里嵌 APT-ID（包索引序号，随 Debian 仓库同步递增），解包
+    # 1.0.63/1.0.64 两版该层逐文件 diff：唯一漂移文件就是它（40 处 APT-ID
+    # 各 +1），导致 Chrome 库层每版 digest 变、用户多拉 7.4MB。apt 日志一并删。
+    # fontconfig 缓存/日志同理（运行时首扫自动重建，字体层已有先例）。
+    rm -f /var/log/apt/eipp.log.xz /var/log/fontconfig.log; \
+    rm -rf /var/cache/fontconfig; \
     rm -f /var/log/alternatives.log /var/cache/ldconfig/aux-cache; \
     find / -xdev -newer /tmp/.ts -exec touch -h -d @946684800 {} + 2>/dev/null || true; \
     rm -f /tmp/.ts
