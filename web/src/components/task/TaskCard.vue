@@ -72,6 +72,9 @@ defineSlots<{
 
 const title = computed(() => props.task.title || props.task.url)
 
+/** 存网页任务没有清晰度概念，meta 里不占那一格。 */
+const isWebpage = computed(() => props.task.kind === 'webpage' || props.task.platform === 'webpage')
+
 /** 是否父任务：显式声明、有子项计数、或服务端带了 child_total，任一成立即是。 */
 const isParent = computed(
   () => props.parent || props.childStats !== undefined || props.task.child_total !== undefined,
@@ -131,13 +134,13 @@ const waitReason = computed(() => waitReasonWithCountdown(props.task, nowTick.va
       >
         <div class="tcard-head">
           <StatusDot :status="task.status" />
-          <PlatformBadge :platform="task.platform" />
+          <PlatformBadge :platform="task.platform" :kind="task.kind" />
           <span class="tcard-title" :title="title">{{ title }}</span>
           <slot name="meta" :task="task" />
         </div>
 
         <p class="tcard-meta">
-          <span class="tnum">{{ task.quality }}</span>
+          <span v-if="!isWebpage && task.quality" class="tnum">{{ task.quality }}</span>
           <span class="tnum tcard-time">{{ formatRelative(task.created_at) }}</span>
           <span v-if="task.attempt > 0" class="tnum">第 {{ task.attempt + 1 }}/{{ task.max_attempts }} 次</span>
           <span v-if="waitReason" class="tcard-wait">{{ waitReason }}</span>

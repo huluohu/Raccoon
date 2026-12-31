@@ -46,7 +46,7 @@ const emit = defineEmits<{
 }>()
 
 /** 类型文案：占位区不渲染 kind 英文原词——那是给机器看的，屏幕上就是没做完的占位。 */
-const KIND_TEXT: Record<string, string> = { video: '视频', audio: '音频', image: '图片' }
+const KIND_TEXT: Record<string, string> = { video: '视频', audio: '音频', image: '图片', document: '文档', webpage: '网页', text: '文本' }
 const kindText = computed(() => KIND_TEXT[props.file.kind] ?? '文件')
 
 /** 有封面就用封面（视频/音频）；图片走预览接口。 */

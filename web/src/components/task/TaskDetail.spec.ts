@@ -42,6 +42,27 @@ describe('TaskDetail', () => {
     expect(w.find('.td-file-name').text()).toContain('测试视频.mp4')
   })
 
+  it('存网页产物 html/md/png 逐个可下载，并标注类型', () => {
+    const files = [
+      makeFile({ id: 'f-html', path: '/downloads/webpage/文章/index.html', kind: 'document' }),
+      makeFile({ id: 'f-md', path: '/downloads/webpage/文章/正文.md', kind: 'document' }),
+      makeFile({ id: 'f-png', path: '/downloads/webpage/文章/截图.png', kind: 'image' }),
+    ]
+    const w = mount(TaskDetail, {
+      props: { task: makeTask({ kind: 'webpage', platform: 'webpage', quality: '' }), files },
+      global: { stubs },
+    })
+    const dls = w.findAll('.td-file-dl')
+    expect(dls.map((a) => a.attributes('href'))).toEqual([
+      '/api/v1/files/f-html/download',
+      '/api/v1/files/f-md/download',
+      '/api/v1/files/f-png/download',
+    ])
+    expect(w.findAll('.td-file-kind').map((n) => n.text())).toEqual(['网页', '正文', '截图'])
+    // 网页任务概览不显示清晰度行
+    expect(w.text()).not.toContain('清晰度')
+  })
+
   it('点删文件只 emit delete-file，确认框交给上层（组件不自己弹窗）', async () => {
     // 详情面板是纯展示组件：不 fetch、不弹窗、不决定破坏性操作怎么做。
     // 确认框统一由上层（Tasks.vue / Media.vue 的 DeleteFileDialog）负责，

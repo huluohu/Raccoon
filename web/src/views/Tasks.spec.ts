@@ -288,6 +288,60 @@ describe('Tasks 视图', () => {
     expect((w.find('#task-url-input').element as HTMLInputElement).value).toBe('')
   })
 
+  it('存网页模式：主按钮变「存网页」，跳过解析预览直接带 kind=webpage 入队', async () => {
+    const w = mountTasks()
+    await flushPromises()
+
+    // 默认下载媒体模式，切换到存网页
+    const modeBtns = w.findAll('.mode-switch button')
+    expect(modeBtns.map((b: any) => b.text())).toEqual(['下载媒体', '存网页'])
+    expect(modeBtns[0].attributes('aria-checked')).toBe('true')
+    await modeBtns[1].trigger('click')
+    await flushPromises()
+    expect(w.findAll('.mode-switch button')[1].attributes('aria-checked')).toBe('true')
+    // 输入框同行布局不变，只是主按钮文案换成「存网页」
+    const row = w.find('.submit .qsubmit-row')
+    expect(row.text()).toContain('存网页')
+    expect(row.text()).not.toContain('解析预览')
+
+    await w.find('#task-url-input').setValue('https://example.com/article')
+    const submitBtn = row.findAll('button').find((b: any) => b.text().includes('存网页'))
+    await submitBtn!.trigger('click')
+    await flushPromises()
+
+    // 不解析、直接提交，且强制 kind=webpage
+    expect(mocks.parseUrl).not.toHaveBeenCalled()
+    expect(mocks.createTasks).toHaveBeenCalledWith([{ url: 'https://example.com/article', kind: 'webpage' }])
+    expect((w.find('#task-url-input').element as HTMLInputElement).value).toBe('')
+    w.unmount()
+  })
+
+  it('存网页模式批量导入：免解析，整批带 kind=webpage 提交', async () => {
+    const w = mountTasks()
+    await flushPromises()
+
+    await w.findAll('.mode-switch button')[1].trigger('click')
+    await btnByText(w, '批量导入').trigger('click')
+    await flushPromises()
+
+    await w.find('.batch textarea').setValue('https://example.com/a\nhttps://example.com/b')
+    await flushPromises()
+    // 存网页批量没有解析预览这一步，也没有通道/格式行
+    expect(w.find('.batch').text()).not.toContain('解析预览')
+    expect(w.find('.batch').text()).toContain('网页')
+    expect(w.find('.batch').text()).toContain('待提交')
+
+    await btnByText(w, '普通入队').trigger('click')
+    await flushPromises()
+
+    expect(mocks.parseUrl).not.toHaveBeenCalled()
+    expect(mocks.createTasks).toHaveBeenCalledWith([
+      { url: 'https://example.com/a', kind: 'webpage' },
+      { url: 'https://example.com/b', kind: 'webpage' },
+    ])
+    w.unmount()
+  })
+
   it('解析失败时错误信息内联展示，不静默', async () => {
     const w = mountTasks()
     await flushPromises()
