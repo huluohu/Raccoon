@@ -39,6 +39,7 @@ type cdpClient struct {
 	cmd       *exec.Cmd
 	profile   string
 	done      chan struct{}
+	exited    chan struct{} // 浏览器进程退出信号（启动期早退快速失败，不等满 20s）
 }
 
 type cdpResponse struct {
@@ -102,7 +103,12 @@ func launchChrome(ctx context.Context, chromeBin, proxy string) (*cdpClient, err
 		cmd:       cmd,
 		profile:   profile,
 		done:      make(chan struct{}),
+		exited:    make(chan struct{}),
 	}
+	go func() {
+		_ = cmd.Wait()
+		close(c.exited)
+	}()
 	// ctx 取消杀进程组（用户取消/停机中断时不留孤儿浏览器）。
 	go func() {
 		select {
@@ -116,6 +122,16 @@ func launchChrome(ctx context.Context, chromeBin, proxy string) (*cdpClient, err
 	deadline := time.Now().Add(20 * time.Second)
 	var wsURL string
 	for time.Now().Before(deadline) {
+		select {
+		case <-c.exited:
+			detail := strings.TrimSpace(stderrBuf.String())
+			if len(detail) > 400 {
+				detail = detail[len(detail)-400:]
+			}
+			c.Close()
+			return nil, fmt.Errorf("浏览器进程启动后退出: %s", detail)
+		default:
+		}
 		if ctx.Err() != nil {
 			c.Close()
 			return nil, ctx.Err()
@@ -326,8 +342,8 @@ func (c *cdpClient) Close() {
 		_ = c.ws.Close(websocket.StatusNormalClosure, "")
 	}
 	c.kill()
-	if c.cmd != nil {
-		_ = c.cmd.Wait()
+	if c.exited != nil {
+		<-c.exited // Wait 已由启动期 goroutine 收尸，这里等它结束
 	}
 	if c.profile != "" {
 		_ = os.RemoveAll(c.profile)

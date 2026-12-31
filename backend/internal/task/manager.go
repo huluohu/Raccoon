@@ -5,6 +5,7 @@ package task
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -531,6 +532,45 @@ type SubmitItem struct {
 	Options       map[string]any `json:"options,omitempty"`
 }
 
+// taskOptionKeys 任务级选项白名单：只收布尔开关，防任意 JSON 落库。
+// webpage_screenshot=存网页整页截图（提交时显式开/关，缺省跟设置项）；
+// webpage_force_render=存网页跳过静态路直接浏览器渲染。
+var taskOptionKeys = map[string]bool{
+	"webpage_screenshot":   true,
+	"webpage_force_render": true,
+}
+
+// SanitizeTaskOptions 过滤提交 options 到白名单布尔键，序列化落库（空=无选项）。
+func SanitizeTaskOptions(in map[string]any) string {
+	out := map[string]bool{}
+	for k, v := range in {
+		if !taskOptionKeys[k] {
+			continue
+		}
+		if b, ok := v.(bool); ok {
+			out[k] = b
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+// parseTaskOptions 读回任务选项（坏 JSON 按无选项处理，不阻断任务）。
+func parseTaskOptions(raw string) map[string]bool {
+	out := map[string]bool{}
+	if strings.TrimSpace(raw) == "" {
+		return out
+	}
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}
+
 // ValidConvertTargets 任务产物允许的目标格式（白名单；防拼参数注入）。
 var ValidConvertTargets = map[string]bool{"mp4": true, "mp3": true}
 
@@ -602,6 +642,7 @@ func (m *Manager) Submit(items []SubmitItem, source, sourceRef string) ([]Submit
 			ConvertTo:     convertTo,
 			Proxy:         strings.TrimSpace(it.Proxy),
 			PlaylistItems: clampPlaylistItems(it.PlaylistItems),
+			Options:       SanitizeTaskOptions(it.Options),
 			RoutePath:     InitialRoutePath(kind, m.cfg.GetString("storage.strategy")),
 			ConfigVersion: cfgVersion,
 			MaxAttempts:   maxAttempts,

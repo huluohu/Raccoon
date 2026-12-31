@@ -199,6 +199,8 @@ func (s *Server) handleTaskParentCreate(w http.ResponseWriter, r *http.Request) 
 			childPlatform = "qb"
 		} else if childKind == task.KindN115 {
 			childPlatform = "115"
+		} else if childKind == task.KindWebpage {
+			childPlatform = "webpage"
 		}
 		child := &store.Task{
 			ID:        store.NewTaskID(), // 同上：CreateTask 不补 ID
@@ -217,6 +219,7 @@ func (s *Server) handleTaskParentCreate(w http.ResponseWriter, r *http.Request) 
 			// （submitItemJSON 有这个字段，前端也会传），此前建子任务时却没写进去，
 			// 传了等于没传——批量下的任务永远走不到指定的出口（2026-10-28 定位）。
 			Proxy:         strings.TrimSpace(it.Proxy),
+			Options:       task.SanitizeTaskOptions(it.Options),
 			ConfigVersion: s.cfg.Version(),
 			MaxAttempts:   3,
 			CreatedAt:     now,

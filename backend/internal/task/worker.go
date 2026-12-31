@@ -168,6 +168,14 @@ func (w *Worker) Run(ctx context.Context, t *store.Task) {
 		// post 阶段据此在视频旁生成同名 .nfo。
 		WriteInfoJSON: w.mgr.cfg.GetBool("download.write_nfo"),
 	}
+	// 存网页选项：提交时显式开关优先，截图缺省跟设置项（默认关）。
+	taskOpts := parseTaskOptions(t.Options)
+	opts.WebpageForceRender = taskOpts["webpage_force_render"]
+	if v, ok := taskOpts["webpage_screenshot"]; ok {
+		opts.WebpageScreenshot = v
+	} else {
+		opts.WebpageScreenshot = w.mgr.cfg.GetBool("download.webpage_screenshot")
+	}
 	var lastWrite time.Time
 	// 播放列表（合集/频道）进度聚合：yt-dlp 逐条目下载，单个条目的百分比/字节
 	// 会在每个视频开始时清零——直接透传会让进度条反复回跳、已下载量永远是

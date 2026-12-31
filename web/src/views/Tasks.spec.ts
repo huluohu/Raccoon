@@ -311,7 +311,9 @@ describe('Tasks 视图', () => {
 
     // 不解析、直接提交，且强制 kind=webpage
     expect(mocks.parseUrl).not.toHaveBeenCalled()
-    expect(mocks.createTasks).toHaveBeenCalledWith([{ url: 'https://example.com/article', kind: 'webpage' }])
+    expect(mocks.createTasks).toHaveBeenCalledWith([
+      { url: 'https://example.com/article', kind: 'webpage', options: { webpage_screenshot: false } },
+    ])
     expect((w.find('#task-url-input').element as HTMLInputElement).value).toBe('')
     w.unmount()
   })
@@ -336,8 +338,35 @@ describe('Tasks 视图', () => {
 
     expect(mocks.parseUrl).not.toHaveBeenCalled()
     expect(mocks.createTasks).toHaveBeenCalledWith([
-      { url: 'https://example.com/a', kind: 'webpage' },
-      { url: 'https://example.com/b', kind: 'webpage' },
+      { url: 'https://example.com/a', kind: 'webpage', options: { webpage_screenshot: false } },
+      { url: 'https://example.com/b', kind: 'webpage', options: { webpage_screenshot: false } },
+    ])
+    w.unmount()
+  })
+
+  it('存网页开关：截图/强制渲染勾选后随 options 透传', async () => {
+    const w = mountTasks()
+    await flushPromises()
+    await w.findAll('.mode-switch button')[1].trigger('click')
+    await flushPromises()
+    const boxes = w.findAll('.webpage-opts input[type="checkbox"]')
+    expect(boxes.length).toBe(2)
+    // 默认都关（截图默认关）
+    expect((boxes[0].element as HTMLInputElement).checked).toBe(false)
+    expect((boxes[1].element as HTMLInputElement).checked).toBe(false)
+    await boxes[0].setValue(true)
+    await boxes[1].setValue(true)
+    await w.find('#task-url-input').setValue('https://example.com/article')
+    const row = w.find('.submit .qsubmit-row')
+    const submitBtn = row.findAll('button').find((b: any) => b.text().includes('存网页'))
+    await submitBtn!.trigger('click')
+    await flushPromises()
+    expect(mocks.createTasks).toHaveBeenCalledWith([
+      {
+        url: 'https://example.com/article',
+        kind: 'webpage',
+        options: { webpage_screenshot: true, webpage_force_render: true },
+      },
     ])
     w.unmount()
   })

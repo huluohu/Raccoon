@@ -324,6 +324,7 @@ export const useTasksStore = defineStore('tasks', () => {
     convertTo?: string,
     kind?: string,
     playlistItems?: number,
+    options?: Record<string, boolean>,
   ): Promise<void> {
     error.value = ''
     try {
@@ -334,6 +335,7 @@ export const useTasksStore = defineStore('tasks', () => {
           convert_to: convertTo || undefined,
           kind: kind || undefined,
           playlist_items: playlistItems || undefined,
+          options: options && Object.keys(options).length ? options : undefined,
         },
       ])
       await refresh()
@@ -345,7 +347,7 @@ export const useTasksStore = defineStore('tasks', () => {
 
   /** 提交父任务（批量）：父卡 + 子任务树（docs/05 §5）。 */
   async function submitParent(
-    items: { url: string; quality?: string; save_path?: string; convert_to?: string; kind?: string }[],
+    items: { url: string; quality?: string; save_path?: string; convert_to?: string; kind?: string; options?: Record<string, boolean> }[],
     quality?: string,
   ): Promise<CreateParentTasksResponse> {
     error.value = ''
@@ -366,7 +368,7 @@ export const useTasksStore = defineStore('tasks', () => {
 
   /** 普通批量提交（POST /tasks，一次多条，冲突项单独报出）。 */
   async function submitBatch(
-    items: { url: string; quality?: string; save_path?: string; convert_to?: string; kind?: string }[],
+    items: { url: string; quality?: string; save_path?: string; convert_to?: string; kind?: string; options?: Record<string, boolean> }[],
   ): Promise<CreateTasksResponse> {
     error.value = ''
     try {

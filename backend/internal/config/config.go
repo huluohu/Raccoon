@@ -73,6 +73,7 @@ var Registry = []Setting{
 	// 扫描时优先用同名 .nfo、不再联网刮削；.info.json 是它的数据底档，
 	// 也是媒体库 AI 刮削的素材来源。默认开：这是「下载器标配」而非可选项。
 	{Key: "download.write_nfo", Label: "生成 NFO 元数据文件", Desc: "下载完成时在视频旁写同名 .nfo 与 .info.json（Kodi/Jellyfin/Emby/Plex 通用，媒体库直接识别标题/简介/封面）", Default: true, Effective: NextTask},
+	{Key: "download.webpage_screenshot", Label: "存网页整页截图", Desc: "存网页时附带整页截图 PNG（默认关——开启后每页都要开浏览器渲染，明显变慢；提交存网页时也可单次勾选）", Default: false, Effective: NextTask},
 	{Key: "subscription.interval_min", Label: "订阅检查间隔", Desc: "订阅检查间隔（分钟）", Default: 30, Effective: NextTask},
 	{Key: "live.check_interval_sec", Label: "开播检测间隔", Desc: "直播开播检测间隔（秒）", Default: 60, Effective: NextTask},
 	{Key: "live.segment_min", Label: "录制分段时长", Desc: "直播录制分段（分钟）", Default: 60, Effective: NextTask},
