@@ -111,9 +111,6 @@ func TestErrTextsGuide(t *testing.T) {
 	if !strings.Contains(ErrNotLoggedIn.Error(), "扫码登录") {
 		t.Fatal("未登录文案应引导扫码")
 	}
-	if !strings.Contains(ErrNoForwards.Error(), "禁止保存") {
-		t.Fatal("noforwards 文案应如实说明")
-	}
 }
 
 // StartQR 在已登录时不重启扫码流程，前端据状态直接关弹窗。

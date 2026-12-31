@@ -394,9 +394,6 @@ func (m *Manager) Logout(ctx context.Context) error {
 // ErrNotLoggedIn 未扫码登录（错误文案引导去设置扫码）。
 var ErrNotLoggedIn = errors.New("尚未扫码登录 Telegram 账号")
 
-// ErrNoForwards 频道禁止保存/转发，不绕过。
-var ErrNoForwards = errors.New("该频道禁止保存/转发内容（noforwards），不予下载")
-
 // PostMedia 一条帖子经 MTProto 拉到的媒体文件（已落盘）。
 type PostMedia struct {
 	Path  string
@@ -460,9 +457,6 @@ func (m *Manager) DownloadPost(ctx context.Context, channel string, postID int, 
 		if ch == nil {
 			return fmt.Errorf("未找到频道 @%s（可能已改名或账号无权访问）", channel)
 		}
-		if ch.Noforwards {
-			return ErrNoForwards
-		}
 		msgs, err := fetchPostMessages(ctx, api, ch, postID)
 		if err != nil {
 			return err
@@ -473,9 +467,6 @@ func (m *Manager) DownloadPost(ctx context.Context, channel string, postID int, 
 		dl := downloader.NewDownloader()
 		var downloaded int64
 		for i, msg := range msgs {
-			if msg.Noforwards {
-				return ErrNoForwards
-			}
 			loc, ext, size, ok := mediaLocation(msg)
 			if !ok {
 				continue
