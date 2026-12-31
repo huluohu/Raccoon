@@ -137,12 +137,14 @@ RUN set -e; \
 ARG NOTO_CJK_COMMIT=f8d157532fbfaeda587e826d4cd5b21a49186f7c
 RUN set -e; \
     touch /tmp/.ts; \
-    mkdir -p /usr/local/share/fonts; \
+    mkdir -p /usr/share/fonts/opentype/noto; \
     curl -fsSL --retry 4 --retry-delay 10 --retry-all-errors \
-      -o /usr/local/share/fonts/NotoSansCJKsc-Regular.otf \
+      -o /usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf \
       "https://github.com/notofonts/noto-cjk/raw/${NOTO_CJK_COMMIT}/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf"; \
-    HOME=/tmp fc-cache -f /usr/local/share/fonts >/dev/null; \
-    HOME=/tmp fc-match ":lang=zh" | grep -i "Noto Sans CJK"; \
+    ls -l /usr/share/fonts/opentype/noto/; \
+    HOME=/tmp fc-cache -f /usr/share/fonts/opentype/noto; \
+    HOME=/tmp fc-list | grep -i "Noto Sans CJK"; \
+    HOME=/tmp fc-match ":lang=zh"; \
     rm -rf /tmp/.cache /var/cache/fontconfig; \
     find / -xdev -newer /tmp/.ts -exec touch -h -d @946684800 {} + 2>/dev/null || true; \
     rm -f /tmp/.ts
