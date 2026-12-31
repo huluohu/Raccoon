@@ -10,7 +10,7 @@ import (
 )
 
 func TestStatusIdleNoSession(t *testing.T) {
-	m := New(t.TempDir(), nil)
+	m := New(t.TempDir(), nil, nil)
 	st := m.Status()
 	if st.LoggedIn || st.State != StateIdle || st.QRURL != "" {
 		t.Fatalf("无会话应 idle 未登录: %+v", st)
@@ -21,7 +21,7 @@ func TestStatusIdleNoSession(t *testing.T) {
 }
 
 func TestDownloadPostNotLoggedIn(t *testing.T) {
-	m := New(t.TempDir(), nil)
+	m := New(t.TempDir(), nil, nil)
 	_, err := m.DownloadPost(context.Background(), "pppp1993", 37828, t.TempDir(), nil, nil)
 	if !errors.Is(err, ErrNotLoggedIn) {
 		t.Fatalf("未登录应 ErrNotLoggedIn, got %v", err)
@@ -30,7 +30,7 @@ func TestDownloadPostNotLoggedIn(t *testing.T) {
 
 func TestAccountRoundTripAndPerms(t *testing.T) {
 	dir := t.TempDir()
-	m := New(dir, nil)
+	m := New(dir, nil, nil)
 	if err := m.saveAccount(&User{ID: 42, Name: "测试", Username: "tester"}); err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestAccountRoundTripAndPerms(t *testing.T) {
 		t.Fatalf("会话目录权限应 700, got %o", dst.Mode().Perm())
 	}
 	// 无 session 文件时不算已登录（账号展示信息单独存在不作数）。
-	m2 := New(dir, nil)
+	m2 := New(dir, nil, nil)
 	if m2.LoggedIn() {
 		t.Fatal("无会话文件不应 LoggedIn")
 	}
@@ -54,7 +54,7 @@ func TestAccountRoundTripAndPerms(t *testing.T) {
 	if err := os.WriteFile(m.sessionPath(), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m3 := New(dir, nil)
+	m3 := New(dir, nil, nil)
 	if !m3.LoggedIn() || m3.Status().User == nil || m3.Status().User.Username != "tester" {
 		t.Fatalf("应恢复已登录: %+v", m3.Status())
 	}
@@ -62,7 +62,7 @@ func TestAccountRoundTripAndPerms(t *testing.T) {
 
 func TestLogoutClearsSession(t *testing.T) {
 	dir := t.TempDir()
-	m := New(dir, nil)
+	m := New(dir, nil, nil)
 	_ = m.saveAccount(&User{ID: 1, Name: "x"})
 	_ = os.WriteFile(m.sessionPath(), []byte("{}"), 0o600)
 	// Logout 会尝试连 Telegram 注销（15s 超时）；本地文件清理不应依赖它成功。
@@ -80,17 +80,17 @@ func TestLogoutClearsSession(t *testing.T) {
 }
 
 func TestAPICredsDefaultAndOverride(t *testing.T) {
-	m := New(t.TempDir(), nil)
+	m := New(t.TempDir(), nil, nil)
 	id, hash := m.apiCreds()
 	if id != defaultAPIID || hash != defaultAPIHash {
 		t.Fatal("无自填应走内置公开值")
 	}
-	m2 := New(t.TempDir(), func() (int, string) { return 12345, "myhash" })
+	m2 := New(t.TempDir(), func() (int, string) { return 12345, "myhash" }, nil)
 	id, hash = m2.apiCreds()
 	if id != 12345 || hash != "myhash" {
 		t.Fatal("自填 api_id/hash 应覆盖默认")
 	}
-	m3 := New(t.TempDir(), func() (int, string) { return 12345, "  " })
+	m3 := New(t.TempDir(), func() (int, string) { return 12345, "  " }, nil)
 	id, _ = m3.apiCreds()
 	if id != defaultAPIID {
 		t.Fatal("只填 id 不填 hash 应回退默认（配对使用）")

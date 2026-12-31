@@ -230,17 +230,28 @@ async function museDisconnect() {
 /** Telegram 账号扫码登录成功后刷新状态（弹窗已自动关闭）。 */
 async function onTelegramUserAuthorized() {
   await loadIntegrations()
-  toast.success('Telegram 账号已登录，公开页面下不了的频道帖子也能下了')
+  toast.success('Telegram 账号扫码登录成功，公开页面下不了的频道帖子也能下了')
 }
 
 /** 退出 Telegram 账号登录（清掉服务端登录态，可随时重新扫码）。 */
 async function telegramUserLogout() {
   try {
     await api.telegramUserLogout()
-    toast.success('已退出 Telegram 账号登录')
+    toast.success('已退出 Telegram 账号扫码登录')
     await loadIntegrations()
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '退出登录失败')
+  }
+}
+
+/** 「使用代理」开关：走全局 net.proxy / 直连，保存即生效不用重启。 */
+async function toggleTelegramUseProxy(useProxy: boolean) {
+  try {
+    await api.saveConfig({ 'telegram.use_proxy': useProxy })
+    toast.success(useProxy ? '已开启使用代理，下一次扫码走全局网络代理' : '已关闭使用代理，下一次扫码直连')
+    await loadIntegrations()
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '保存开关失败')
   }
 }
 
@@ -298,7 +309,7 @@ const CHANNEL_FIELDS: Record<string, { key: string; label: string; sensitive?: b
 const CHANNEL_TITLES: Record<string, string> = {
   qb: 'qBittorrent 参数',
   n115: '115 网盘参数',
-  telegram: 'Telegram 参数',
+  telegram: 'Telegram 机器人参数',
   wechat: '微信远程下载参数',
   clawbot: 'ClawBot 微信机器人参数',
 }
@@ -370,7 +381,7 @@ async function testChannel(key: 'qb' | 'n115' | 'telegram') {
   // Telegram 没有独立的 test 端点：它的可用性由 /integrations/telegram/status 给出。
   if (key === 'telegram') {
     await loadIntegrations()
-    toast.info('Telegram 通道没有测试端点，状态以左侧实测结果为准')
+    toast.info('Telegram 机器人没有测试端点，状态以卡片实测结果为准')
     return
   }
   testingChannel.value = key
@@ -492,7 +503,7 @@ onMounted(() => {
     <PageHeader
       eyebrow="CHANNELS"
       title="连接"
-      sub="与外部系统的集成：qBittorrent / 115 / Telegram / 微信 / ClawBot / Muse · 内容平台的登录态在「平台账号」页"
+      sub="与外部系统的集成：qBittorrent / 115 / Telegram 机器人 / Telegram 账号扫码登录 / 微信 / ClawBot / Muse · 内容平台的登录态在「平台账号」页"
     >
       <!-- 无「新建凭据」入口（2026-10-24 用户裁决）：集成参数走各通道的
            「填写参数」；内容平台凭据在「平台账号」页。 -->
@@ -503,7 +514,7 @@ onMounted(() => {
       <header class="int-head">
         <div>
           <h2 class="int-title">外部集成</h2>
-          <p class="int-sub">qBittorrent / 115 / Telegram（含账号登录）/ 微信 / ClawBot / Muse 各通道的连接状态，实时探测，不假装可用</p>
+          <p class="int-sub">qBittorrent / 115 / Telegram 机器人（发链接提交任务）/ Telegram 账号扫码登录（下载频道帖子）/ 微信 / ClawBot / Muse 各通道的连接状态，实时探测，不假装可用</p>
         </div>
         <RButton size="sm" variant="ghost" :disabled="integrationsLoading" @click="loadIntegrations">
           {{ integrationsLoading ? '刷新中…' : '刷新状态' }}
@@ -550,6 +561,7 @@ onMounted(() => {
           @refresh="loadIntegrations"
           @login="telegramQr?.start()"
           @logout="telegramUserLogout"
+          @toggle-proxy="toggleTelegramUseProxy"
         />
         <!-- 微信公众号通道：Webhook 状态与参数配置 -->
         <WeChatPanel

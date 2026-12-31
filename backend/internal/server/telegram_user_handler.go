@@ -42,6 +42,10 @@ func (s *Server) setupTelegramUser() {
 	s.tgUser = tguser.New(s.cfg.GetString("storage.data_dir"), func() (int, string) {
 		id, _ := strconv.Atoi(strings.TrimSpace(s.cfg.GetString("telegram.api_id")))
 		return id, s.cfg.GetString("telegram.api_hash")
+	}, func() (string, bool) {
+		// MTProto 跟随全局 net.proxy +「使用代理」开关；现读配置，
+		// 卡片拨开关后下一次扫码立即生效，不用重启。
+		return s.cfg.GetString("net.proxy"), s.cfg.GetBool("telegram.use_proxy")
 	})
 	s.router.GET("/api/v1/integrations/telegram/user/status", s.requireAuth(s.handleTGUserStatus))
 	s.router.POST("/api/v1/integrations/telegram/user/qrcode/start", s.requireAuth(s.csrfForSession(s.handleTGUserQRStart)))

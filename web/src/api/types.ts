@@ -328,6 +328,10 @@ export interface TelegramUserStatus {
   state: TelegramUserState
   user?: TelegramUser
   error?: string
+  /** 全局代理脱敏展示（scheme://host:port）；空/缺失 = 全局代理未配置。 */
+  proxy?: string
+  /** 「使用代理」开关：开 = 走全局 net.proxy，关 = 直连。 */
+  use_proxy?: boolean
 }
 
 /**

@@ -23,6 +23,8 @@ const emit = defineEmits<{
   login: []
   /** 退出登录（清掉服务端登录态）。 */
   logout: []
+  /** 切换「使用代理」开关（走全局 net.proxy / 直连），立即生效。 */
+  toggleProxy: [useProxy: boolean]
 }>()
 
 const loggedIn = computed(() => props.status?.logged_in ?? false)
@@ -43,6 +45,15 @@ const accountText = computed(() => {
   return u.username ? `${u.name}（@${u.username}）` : u.name
 })
 
+/** 「使用代理」开关：开 = 走全局 net.proxy（地址在设置里填），关 = 直连。 */
+const useProxy = computed(() => props.status?.use_proxy ?? true)
+const proxyText = computed(() => {
+  if (!useProxy.value) return '当前直连 Telegram'
+  return props.status?.proxy
+    ? `经全局代理连接：${props.status.proxy}`
+    : '全局代理未配置，去设置填「网络代理」'
+})
+
 const detail = computed(() => {
   if (loggedIn.value) return `当前账号：${accountText.value}`
   if (isError.value) return props.status?.error || '登录失败，请重新扫码'
@@ -56,15 +67,28 @@ const detail = computed(() => {
     <header class="int-card-head">
       <span class="int-name">
         <span class="int-mark" aria-hidden="true">TG</span>
-        Telegram 账号登录
+        Telegram 账号扫码登录 · 下载频道帖子
       </span>
       <span class="int-state">
         <span class="int-glyph" aria-hidden="true">{{ glyph }}</span>
         {{ stateText }}
       </span>
     </header>
-    <p class="int-desc">用自己的 Telegram 账号扫码登录：公开页面下不了的频道帖子，用登录态也能下</p>
+    <p class="int-desc">扫码登录自己的 Telegram 账号：公开页面下不了的频道帖子，用登录态也能下</p>
     <p class="int-detail">{{ detail }}</p>
+    <p class="int-detail proxy-line">
+      <button
+        type="button"
+        class="proxy-switch"
+        role="switch"
+        :aria-checked="useProxy"
+        @click="emit('toggleProxy', !useProxy)"
+      >
+        <span class="proxy-track" :class="{ 'proxy-track--on': useProxy }"><span class="proxy-thumb" /></span>
+        使用代理
+      </button>
+      <span>{{ proxyText }}</span>
+    </p>
     <footer class="int-foot">
       <RButton size="sm" :disabled="loading" @click="emit('refresh')">
         {{ loading ? '刷新中…' : '刷新状态' }}
@@ -92,8 +116,8 @@ const detail = computed(() => {
 }
 .int-card[data-state='ok'] { border-color: color-mix(in srgb, var(--success) 40%, var(--border)); }
 .int-card[data-state='bad'] { border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
-.int-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.int-name { font-size: var(--font-title-3); font-weight: var(--weight-medium); display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
+.int-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.int-name { font-size: var(--font-title-3); font-weight: var(--weight-medium); display: inline-flex; align-items: center; gap: 9px; min-width: 0; line-height: 1.45; }
 .int-mark {
   width: 24px;
   height: 24px;
@@ -143,4 +167,23 @@ const detail = computed(() => {
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
+</style>
+
+<style scoped>
+.proxy-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.proxy-switch {
+  display: inline-flex; align-items: center; gap: 7px;
+  background: none; border: none; padding: 2px 0; cursor: pointer;
+  font: inherit; color: var(--text-2);
+}
+.proxy-track {
+  width: 34px; height: 19px; border-radius: 999px; flex-shrink: 0;
+  background: var(--neutral); position: relative; transition: background 0.15s;
+}
+.proxy-track--on { background: var(--accent); }
+.proxy-thumb {
+  position: absolute; top: 2px; left: 2px; width: 15px; height: 15px;
+  border-radius: 50%; background: var(--surface); transition: left 0.15s;
+}
+.proxy-track--on .proxy-thumb { left: 17px; }
 </style>

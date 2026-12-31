@@ -97,3 +97,33 @@ describe('TelegramUserPanel 组件', () => {
     expect(w2.emitted('refresh')).toBeTruthy()
   })
 })
+
+describe('TelegramUserPanel 代理展示', () => {
+  it('经代理：明示脱敏代理地址，拨开关抛 toggleProxy', async () => {
+    const w = mount(TelegramUserPanel, {
+      props: { status: { logged_in: false, state: 'idle', proxy: 'socks5://127.0.0.1:7890', use_proxy: true } },
+      global: { stubs },
+    })
+    expect(w.text()).toContain('Telegram 账号扫码登录 · 下载频道帖子')
+    expect(w.text()).toContain('经全局代理连接：socks5://127.0.0.1:7890')
+    const btn = w.findAll('button').find((b) => b.text().includes('使用代理'))!
+    await btn.trigger('click')
+    expect(w.emitted('toggleProxy')).toEqual([[false]])
+  })
+
+  it('开关关：明示直连', () => {
+    const w = mount(TelegramUserPanel, {
+      props: { status: { logged_in: false, state: 'idle', proxy: 'socks5://127.0.0.1:7890', use_proxy: false } },
+      global: { stubs },
+    })
+    expect(w.text()).toContain('当前直连 Telegram')
+  })
+
+  it('开关开但全局代理未配置：明示去设置填', () => {
+    const w = mount(TelegramUserPanel, {
+      props: { status: { logged_in: false, state: 'idle', use_proxy: true } },
+      global: { stubs },
+    })
+    expect(w.text()).toContain('全局代理未配置，去设置填「网络代理」')
+  })
+})

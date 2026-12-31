@@ -24,6 +24,7 @@ import (
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/auth/qrlogin"
+	"github.com/gotd/td/telegram/dcs"
 	"github.com/gotd/td/telegram/downloader"
 	"github.com/gotd/td/tg"
 )
@@ -62,6 +63,11 @@ type Status struct {
 	QRURL     string `json:"url,omitempty"` // 仅 waiting 时给前端渲染二维码
 	ExpiresIn int    `json:"expires_in,omitempty"`
 	Error     string `json:"error,omitempty"`
+	// Proxy 全局代理的脱敏展示（scheme://host:port，不带账号密码）；
+	// 空 = 全局代理未配置。卡片只读明示，不在此填地址。
+	Proxy string `json:"proxy,omitempty"`
+	// UseProxy「使用代理」开关当前状态（开 = 走全局 net.proxy，关 = 直连）。
+	UseProxy bool `json:"use_proxy"`
 }
 
 // CredsFunc 返回用户自填 api_id/api_hash（0/"" = 用内置公开值）。
@@ -69,8 +75,9 @@ type CredsFunc func() (apiID int, apiHash string)
 
 // Manager 持有会话路径与扫码登录状态。并发安全。
 type Manager struct {
-	dir   string // <dataDir>/telegram
-	creds CredsFunc
+	dir     string // <dataDir>/telegram
+	creds   CredsFunc
+	proxyFn ProxyFunc // 现读 net.proxy，变更下一次扫码/下载立即生效
 
 	mu       sync.Mutex
 	state    State
@@ -82,8 +89,8 @@ type Manager struct {
 }
 
 // New 构造；dataDir 为数据根目录。已存在会话时恢复已登录展示状态。
-func New(dataDir string, creds CredsFunc) *Manager {
-	m := &Manager{dir: filepath.Join(dataDir, "telegram"), creds: creds, state: StateIdle}
+func New(dataDir string, creds CredsFunc, proxyFn ProxyFunc) *Manager {
+	m := &Manager{dir: filepath.Join(dataDir, "telegram"), creds: creds, proxyFn: proxyFn, state: StateIdle}
 	if u, err := m.loadAccount(); err == nil && u != nil && m.hasSession() {
 		m.user = u
 		m.state = StateAuthorized
@@ -115,15 +122,52 @@ func (m *Manager) apiCreds() (int, string) {
 	return defaultAPIID, defaultAPIHash
 }
 
-func (m *Manager) newClient(dispatcher telegram.UpdateHandler) *telegram.Client {
+// proxyConf 当前代理配置（全局地址 + 开关；无配置函数时直连）。
+func (m *Manager) proxyConf() (raw string, useProxy bool) {
+	if m.proxyFn == nil {
+		return "", false
+	}
+	return m.proxyFn()
+}
+
+// effectiveProxy 实际生效的代理地址：开关关 = 直连（空）。
+func (m *Manager) effectiveProxy() string {
+	raw, use := m.proxyConf()
+	if !use {
+		return ""
+	}
+	return raw
+}
+
+// newClient 按当前代理配置建 MTProto 客户端；返回脱敏代理展示名
+// （空 = 直连）。代理配置非法时报错，不静默降级直连。
+func (m *Manager) newClient(dispatcher telegram.UpdateHandler) (*telegram.Client, string, error) {
+	dial, display, err := proxyDialer(m.effectiveProxy())
+	if err != nil {
+		return nil, "", err
+	}
 	id, hash := m.apiCreds()
 	opts := telegram.Options{
 		SessionStorage: &session.FileStorage{Path: m.sessionPath()},
+		Resolver:       dcs.Plain(dcs.PlainOptions{Dial: dial}),
 	}
 	if dispatcher != nil {
 		opts.UpdateHandler = dispatcher
 	}
-	return telegram.NewClient(id, hash, opts)
+	return telegram.NewClient(id, hash, opts), display, nil
+}
+
+// preflightConn 扫码/下载前连通性预检（代理或直连拨一次 Telegram DC）。
+func (m *Manager) preflightConn(ctx context.Context) error {
+	raw, use := m.proxyConf()
+	if use && strings.TrimSpace(raw) == "" {
+		return fmt.Errorf("全局代理未配置：「使用代理」开关开着，但设置里的「网络代理」是空的——去设置填网络代理，或在卡片上关掉开关改直连")
+	}
+	dial, display, err := proxyDialer(m.effectiveProxy())
+	if err != nil {
+		return err
+	}
+	return preflight(ctx, dial, display)
 }
 
 func (m *Manager) ensureDir() error {
@@ -137,7 +181,8 @@ func (m *Manager) ensureDir() error {
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	st := Status{State: m.state, User: m.user, Error: m.errText}
+	raw, use := m.proxyConf()
+	st := Status{State: m.state, User: m.user, Error: m.errText, Proxy: displayProxy(raw), UseProxy: use}
 	st.LoggedIn = m.state == StateAuthorized && m.hasSession()
 	if m.state == StateWaiting && m.qrURL != "" {
 		st.QRURL = m.qrURL
@@ -160,6 +205,14 @@ func (m *Manager) StartQR() error {
 		m.mu.Unlock()
 		return fmt.Errorf("创建会话目录失败: %w", err)
 	}
+	// 先预检连通性：代理填错/直连不通立刻分类报错，不让二维码生成挂死。
+	if err := m.preflightConn(context.Background()); err != nil {
+		m.state = StateError
+		m.qrURL = ""
+		m.errText = err.Error()
+		m.mu.Unlock()
+		return nil // 状态里带错误文案，前端弹窗直接展示
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	m.cancel = cancel
 	m.state = StateWaiting
@@ -173,8 +226,15 @@ func (m *Manager) StartQR() error {
 func (m *Manager) runQR(ctx context.Context) {
 	dispatcher := tg.NewUpdateDispatcher()
 	loggedIn := qrlogin.OnLoginToken(dispatcher)
-	client := m.newClient(dispatcher)
-	err := client.Run(ctx, func(ctx context.Context) error {
+	client, _, err := m.newClient(dispatcher)
+	if err != nil {
+		m.mu.Lock()
+		m.state = StateError
+		m.errText = err.Error()
+		m.mu.Unlock()
+		return
+	}
+	err = client.Run(ctx, func(ctx context.Context) error {
 		for {
 			token, err := client.QR().Export(ctx)
 			if err != nil {
@@ -275,7 +335,12 @@ func (m *Manager) Logout(ctx context.Context) error {
 	m.errText = ""
 	m.mu.Unlock()
 	if had {
-		client := m.newClient(nil)
+		client, _, _ := m.newClient(nil)
+		if client == nil {
+			_ = os.Remove(m.sessionPath())
+			_ = os.Remove(m.accountPath())
+			return nil
+		}
 		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		_ = client.Run(cctx, func(ctx context.Context) error {
 			_, err := client.API().AuthLogOut(ctx)
@@ -313,9 +378,15 @@ func (m *Manager) DownloadPost(ctx context.Context, channel string, postID int, 
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return nil, err
 	}
-	client := m.newClient(nil)
+	if err := m.preflightConn(ctx); err != nil {
+		return nil, err
+	}
+	client, _, err := m.newClient(nil)
+	if err != nil {
+		return nil, err
+	}
 	var out []PostMedia
-	err := client.Run(ctx, func(ctx context.Context) error {
+	err = client.Run(ctx, func(ctx context.Context) error {
 		api := client.API()
 		resolved, err := api.ContactsResolveUsername(ctx, channel)
 		if err != nil {

@@ -107,7 +107,7 @@ async function applyState(
   if (st.state === 'authorized') {
     phase.value = 'authorized'
     const who = st.user?.name ? `（${st.user.name}）` : ''
-    toast.success(`Telegram 账号已登录${who}`)
+    toast.success(`Telegram 账号扫码登录成功${who}`)
     emit('done')
     close()
     return
@@ -149,7 +149,7 @@ const phaseText: Record<typeof phase.value, string> = {
     <div v-if="open" class="qr-mask" @click.self="close">
       <div class="qr-card" role="dialog" aria-label="Telegram 账号扫码登录">
         <header class="qr-head">
-          <h3 class="qr-title">Telegram 账号登录</h3>
+          <h3 class="qr-title">Telegram 账号扫码登录 · 下载频道帖子</h3>
           <button class="qr-close" type="button" aria-label="关闭" @click="close">×</button>
         </header>
         <p class="qr-sub">

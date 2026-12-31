@@ -30,14 +30,14 @@ const emit = defineEmits<{
     <header class="int-card-head">
       <span class="int-name">
         <span class="int-mark" aria-hidden="true">T</span>
-        Telegram
+        Telegram 机器人 · 发链接提交任务
       </span>
       <span class="int-state">
         <span class="int-glyph" aria-hidden="true">{{ enabled ? '✓' : '–' }}</span>
         {{ enabled ? '可用' : '未启用' }}
       </span>
     </header>
-    <p class="int-desc">通过 Telegram 机器人提交任务到同一队列</p>
+    <p class="int-desc">在 Telegram 里给机器人发链接，任务自动进下载队列（不用扫码登录账号）</p>
     <p class="int-detail">
       {{
         enabled
@@ -67,8 +67,8 @@ const emit = defineEmits<{
   box-shadow: var(--shadow-1);
 }
 .int-card[data-state='ok'] { border-color: color-mix(in srgb, var(--success) 40%, var(--border)); }
-.int-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.int-name { font-size: var(--font-title-3); font-weight: var(--weight-medium); display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
+.int-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.int-name { font-size: var(--font-title-3); font-weight: var(--weight-medium); display: inline-flex; align-items: center; gap: 9px; min-width: 0; line-height: 1.45; }
 /* 品牌字标：与 QbTestPanel 同一套（三个通道卡并列时对齐）。 */
 .int-mark {
   width: 24px;
@@ -90,6 +90,9 @@ const emit = defineEmits<{
   font-size: var(--font-aux);
   font-weight: var(--weight-semibold);
   color: var(--text-2);
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding-top: 2px;
 }
 .int-glyph {
   width: 18px;
