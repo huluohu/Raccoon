@@ -139,8 +139,15 @@ func (w *Worker) Run(ctx context.Context, t *store.Task) {
 		_ = w.mgr.st.AppendEvent(t.ID, "info", "parsed", fmt.Sprintf("解析成功：%s", res.Title), "")
 	}
 	if err := w.transition(t.ID, "parsing", "downloading", nil); err != nil {
-		// 取消/异常已在别处处理。
-		w.mgr.log.Warn("parsing→downloading 失败", map[string]any{"task_id": t.ID, "err": err.Error()})
+		// 2026-12-31 修（同 downloading→post 的卡死教训，2026-10-30）：
+		// 裸吞 warn 会把任务永久留在 parsing——parsing 计入 ActiveConcurrency，
+		// 白占一个并发额度直到重启，且 recoverInterrupted 只在启动时跑，
+		// 没人再领它。走正常错误出口：要么退避重试、要么失败，都能离开这个状态。
+		if errors.Is(err, errAlreadyTerminal) {
+			return // 已取消/已终态，无需再处理
+		}
+		w.handleEngineErr(ctx, t, "parsing", err, "")
+		return
 	}
 
 	// ---- downloading ----

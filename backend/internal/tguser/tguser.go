@@ -86,6 +86,11 @@ type Manager struct {
 	user     *User
 	errText  string
 	cancel   context.CancelFunc // 进行中的扫码流程取消句柄
+
+	// sessMu 会话文件互斥：每次 newClient 都指向同一个 session.json（gotd
+	// FileStorage 各自 load/save），并发 Run=写覆盖丢 auth key=登录态损坏
+	// 被登出。扫码登录/下载/登出全在这里串行（2026-12-31 功能审查修）。
+	sessMu sync.Mutex
 }
 
 // New 构造；dataDir 为数据根目录。已存在会话时恢复已登录展示状态。
@@ -246,6 +251,9 @@ func (m *Manager) waitFirstQR(timeout time.Duration) {
 }
 
 func (m *Manager) runQR(ctx context.Context) {
+	// 会话文件互斥：扫码登录会写 session.json，与下载/登出并发=写坏会话。
+	m.sessMu.Lock()
+	defer m.sessMu.Unlock()
 	dispatcher := tg.NewUpdateDispatcher()
 	// 登录信号必须缓冲：gotd 的 qrlogin.OnLoginToken 是无缓冲 channel +
 	// select-default，update 到达瞬间若主循环正忙于刷新 token（Export），
@@ -373,6 +381,9 @@ func (m *Manager) Logout(ctx context.Context) error {
 	m.errText = ""
 	m.mu.Unlock()
 	if had {
+		// 会话文件互斥：AuthLogOut 与下载/扫码并发会写坏 session.json。
+		m.sessMu.Lock()
+		defer m.sessMu.Unlock()
 		client, _, _ := m.newClient(nil)
 		if client == nil {
 			_ = os.Remove(m.sessionPath())
@@ -417,6 +428,10 @@ func (m *Manager) DownloadPost(ctx context.Context, channel string, postID int, 
 	if err := m.preflightConn(ctx); err != nil {
 		return nil, err
 	}
+	// 会话文件互斥：下载与扫码登录/登出并发会写坏 session.json（丢 auth
+	// key=登录态直接损坏），宁可排队。（2026-12-31 功能审查修）
+	m.sessMu.Lock()
+	defer m.sessMu.Unlock()
 	client, _, err := m.newClient(nil)
 	if err != nil {
 		return nil, err

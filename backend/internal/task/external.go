@@ -166,7 +166,7 @@ func (e *ExternalExecutor) runQB(ctx context.Context, t *store.Task) {
 		"title":  t.Title,
 		"engine": "qbittorrent",
 	}, "parsing")
-	if err := e.transition(t.ID, "parsing", "downloading"); err != nil {
+	if !e.ensureTransition(t.ID, "parsing", "downloading") {
 		return
 	}
 	e.pollQB(ctx, t, hash)
@@ -230,6 +230,14 @@ func (e *ExternalExecutor) pollQB(ctx context.Context, t *store.Task, hash strin
 			// 种子任务在 qB 里是「完成即做种」，本系统视为完成（文件已落 qB 保存目录）。
 			e.finish(t, tr.SavePath, tr.Name, tr.Size)
 			return
+		case "paused", "stopped":
+			// 2026-12-31 修：normalize 词表里有 paused/stopped，此前 switch 没
+			// 接——用户在 qB 里暂停/停止种子后轮询永不下车，任务永久 downloading
+			// 占住并发额度。现在如实收口：qB 侧恢复后可重试本任务。
+			e.fail(t.ID, "QB_PAUSED",
+				"种子在 qBittorrent 中被暂停/停止，任务不再等待；在 qB 恢复下载后可重试本任务",
+				fixHintGotoSettings())
+			return
 		}
 	}
 }
@@ -255,12 +263,22 @@ func (e *ExternalExecutor) finish(t *store.Task, savePath, name string, size int
 			CreatedAt: now,
 		})
 	}
-	if err := e.transition(t.ID, "downloading", "post"); err != nil {
+	if !e.ensureTransition(t.ID, "downloading", "post") {
 		return
 	}
 	_ = e.mgr.st.UpdateTaskFields(t.ID, map[string]any{"progress": 100, "downloaded_size": size}, "post")
 	if err := e.transition(t.ID, "post", "done"); err != nil {
-		return
+		// 2026-12-31 修：文件已登记、工作已完成——CAS/DB 抖动不许把任务留在
+		// post 永久卡死。终态（取消/失败）尊重之；否则兜底强制落 done，
+		// 与 worker 的 post→done 兜底同款。
+		if cur, e2 := e.mgr.st.GetTask(t.ID); e2 == nil {
+			switch cur.Status {
+			case "cancelled", "failed":
+				return
+			}
+		}
+		_ = e.mgr.st.UpdateTaskFields(t.ID, map[string]any{"status": "done", "finished_at": now}, "")
+		e.mgr.hub.Broadcast("task.done", map[string]any{"task_id": t.ID, "status": "done"})
 	}
 	_ = e.mgr.st.UpdateTaskFields(t.ID, map[string]any{"finished_at": now}, "post")
 	_ = e.mgr.st.AppendEvent(t.ID, "info", "done", "任务完成", "")
@@ -293,7 +311,7 @@ func (e *ExternalExecutor) runN115(ctx context.Context, t *store.Task) {
 		"engine":     "115",
 		"route_path": AppendRoutePath(t.RoutePath, "115 提交成功"),
 	}, "parsing")
-	if err := e.transition(t.ID, "parsing", "downloading"); err != nil {
+	if !e.ensureTransition(t.ID, "parsing", "downloading") {
 		return
 	}
 	e.pollN115(ctx, t, ref)
@@ -380,7 +398,7 @@ func (e *ExternalExecutor) runAmule(ctx context.Context, t *store.Task) {
 		"title":  t.Title,
 		"engine": "amule",
 	}, "parsing")
-	if err := e.transition(t.ID, "parsing", "downloading"); err != nil {
+	if !e.ensureTransition(t.ID, "parsing", "downloading") {
 		return
 	}
 	e.pollAmule(ctx, amuleClient, t, hash)
@@ -465,6 +483,26 @@ func (e *ExternalExecutor) transition(id, from, to string) error {
 	}
 	e.mgr.hub.Broadcast("task.status", map[string]any{"task_id": id, "status": to})
 	return nil
+}
+
+// ensureTransition 状态推进兜底（2026-12-31 修「卡死+占额度」）：此前各调用点
+// 对 transition 失败一律裸 return——CAS/DB 瞬时错误会把任务永远留在 parsing/
+// downloading，占住并发额度直到重启，且无人再领。现在：任务已终态（取消/失败/
+// 完成）就尊重现有结局直接返回 false；否则 fail 出口把任务带离当前状态。
+func (e *ExternalExecutor) ensureTransition(id, from, to string) bool {
+	if err := e.transition(id, from, to); err == nil {
+		return true
+	}
+	if cur, e2 := e.mgr.st.GetTask(id); e2 == nil {
+		switch cur.Status {
+		case "cancelled", "failed", "done":
+			return false
+		}
+	}
+	e.fail(id, "EXTERNAL_STATE_FAILED",
+		fmt.Sprintf("状态推进失败（%s→%s），已按失败收口避免任务卡死", from, to),
+		fixHintGotoSettings())
+	return false
 }
 
 // fail 置失败并广播。

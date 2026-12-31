@@ -36,6 +36,10 @@ type Manager struct {
 	creds    CredentialResolver // 凭据解析器（server 注入；nil=不取凭据）
 	external *ExternalExecutor  // qB/115 外部通道执行器（server 注入；nil=不支持）
 
+	// diskWarnShown 磁盘告警去重：只在水位翻转时广播一次（否则每 500ms
+	// tick 都发 system.warn，SSE 被持续刷屏——2026-12-31 功能审查修）。
+	diskWarnShown bool
+
 	done      chan struct{}
 	stopOnce  sync.Once
 	startedAt time.Time
@@ -177,9 +181,16 @@ func (m *Manager) tick(ctx context.Context) {
 		platformCap = 2
 	}
 	diskOK, diskMsg := m.diskGate()
+	// 磁盘告警只在状态翻转时广播一次（2026-12-31 功能审查修）。
+	m.mu.Lock()
+	alreadyWarned := m.diskWarnShown
+	m.diskWarnShown = !diskOK
+	m.mu.Unlock()
+	if !diskOK && !alreadyWarned {
+		m.hub.Broadcast("system.warn", map[string]any{"code": "DISK_LOW", "message": diskMsg})
+	}
 	for _, t := range due {
 		if !diskOK {
-			m.hub.Broadcast("system.warn", map[string]any{"code": "DISK_LOW", "message": diskMsg})
 			break // 磁盘水位不健康：本轮不领
 		}
 		if total >= maxGlobal {
@@ -222,6 +233,18 @@ func (m *Manager) startExternal(ctx context.Context, t *store.Task) {
 	m.mu.Unlock()
 	go func() {
 		defer func() {
+			// panic 兜底（2026-12-31 功能审查补，与 worker 同级）：外部通道
+			// 代码缺陷的 panic 此前直接杀死整个进程，全部在途下载陪葬。
+			if rec := recover(); rec != nil {
+				m.log.Error("外部通道 panic 已恢复", map[string]any{"task_id": t.ID, "panic": fmt.Sprint(rec)})
+				_ = m.st.AppendEvent(t.ID, "error", "external_panic", fmt.Sprintf("外部通道内部错误已恢复: %v", rec), "")
+				_ = m.st.UpdateTaskFields(t.ID, map[string]any{
+					"status": "failed", "error_code": "EXTERNAL_PANIC",
+					"error_message": fmt.Sprintf("外部通道内部错误: %v", rec),
+					"finished_at":   time.Now().UnixMilli(),
+				}, "")
+				m.hub.Broadcast("task.failed", map[string]any{"task_id": t.ID, "status": "failed", "error_code": "EXTERNAL_PANIC"})
+			}
 			m.mu.Lock()
 			delete(m.cancels, t.ID)
 			delete(m.running, t.ID)

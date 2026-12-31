@@ -100,7 +100,16 @@ func (s *Service) scanDue(ctx context.Context) {
 		if ls.LastCheckedAt != nil && now-*ls.LastCheckedAt < int64(interval)*1000 {
 			continue
 		}
-		go s.ProbeOne(ctx, ls)
+		// panic 兜底（2026-12-31 功能审查补）：探测循环的 panic 此前直接杀死
+		// 整个进程。ls 按参传入（go.mod go1.21 语义，闭包捕获循环变量会串）。
+		go func(ls *store.LiveSource) {
+			defer func() {
+				if rec := recover(); rec != nil {
+					s.log.Error("直播探测 panic 已恢复", map[string]any{"source_id": ls.ID, "panic": fmt.Sprint(rec)})
+				}
+			}()
+			_ = s.ProbeOne(ctx, ls)
+		}(ls)
 	}
 }
 

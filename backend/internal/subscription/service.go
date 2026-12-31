@@ -61,7 +61,16 @@ func (s *Service) checkDue(ctx context.Context) {
 		return
 	}
 	for _, sub := range subs {
-		go s.CheckOne(ctx, sub)
+		// panic 兜底（2026-12-31 功能审查补）：检查循环的 panic 此前直接杀死
+		// 整个进程。sub 按参传入（go.mod go1.21 语义，闭包捕获循环变量会串）。
+		go func(sub *store.Subscription) {
+			defer func() {
+				if rec := recover(); rec != nil {
+					s.log.Error("订阅检查 panic 已恢复", map[string]any{"sub_id": sub.ID, "panic": fmt.Sprint(rec)})
+				}
+			}()
+			_ = s.CheckOne(ctx, sub)
+		}(sub)
 	}
 }
 
