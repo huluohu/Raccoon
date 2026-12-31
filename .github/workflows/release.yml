@@ -1,8 +1,11 @@
 name: Release
 
 # 发布流水线：推 v* 标签（或手动触发填版本号）→ 先跑全部测试 →
-# 双架构构建 → 两个并行 job 分别推 Docker Hub 与 GHCR（互不拖累：
-# 一个仓库故障/限流不影响另一个的发布，日志也各自独立可重跑）。
+# 双架构构建一次只推 GHCR → crane 把镜像**服务端复制**到 Docker Hub。
+# 为什么不再两仓各建一遍：amd64+arm64（QEMU）构建一遍就要 10-15 分钟，
+# 两遍纯属浪费；crane copy 在仓库间按 digest 搬运，分钟级、不重建，
+# 且两个仓库的同版本镜像层逐字节一致。Hub 复制失败单独重跑 copy job
+# 即可（不需要重新构建），隔离性不丢。
 # 版本号写入镜像内 server.version（Dockerfile ARG VERSION）。
 #
 # 所需仓库 secrets（Settings → Secrets and variables → Actions）：
@@ -62,15 +65,14 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 scripts/check-design-conformance.py
 
-  # ---- 双架构构建 → 推 Docker Hub ----
+  # ---- Docker Hub：从 GHCR 服务端复制（不重建）----
+  # crane 按 digest 在仓库间搬运，多架构 manifest 原样保留；blob 与刚推的
+  # GHCR 完全一致。失败（如 Hub 瞬时 404/限流）单独重跑本 job 即可，
+  # 不触发重新构建。
   publish-dockerhub:
-    needs: [backend, web, design]
+    needs: publish-ghcr
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-
       - name: 解析版本号
         id: ver
         run: |
@@ -90,29 +92,33 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: 构建并推送（amd64 + arm64）
-        uses: docker/build-push-action@v6
+      - name: 登录 GHCR（复制源）
+        uses: docker/login-action@v3
         with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          build-args: VERSION=${{ steps.ver.outputs.version }}
-          tags: |
-            fooololo/raccoon-server:${{ steps.ver.outputs.version }}
-            fooololo/raccoon-server:latest
-          # 固定 scope：跨版本复用同一个缓存条目。
-          # 不写 scope 时缓存按当前 ref（本次是 tag）分域——每个新 tag 都是
-          # 一份全新缓存，发版永远冷启动，几百 MB 依赖每次重下。
-          cache-from: type=gha,scope=raccoon-build
-          cache-to: type=gha,mode=max,scope=raccoon-build
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 用官方 go-containerregistry 的 crane（google 仓库 release 直下）。
+      - name: 安装 crane
+        run: |
+          curl -sfL https://github.com/google/go-containerregistry/releases/latest/download/go-containerregistry_Linux_x86_64.tar.gz -o /tmp/gcr.tgz
+          tar -xzf /tmp/gcr.tgz -C /tmp crane
+          sudo mv /tmp/crane /usr/local/bin/crane
+
+      - name: 复制镜像到 Docker Hub
+        run: |
+          V="${{ steps.ver.outputs.version }}"
+          crane copy "ghcr.io/huluohu/raccoon-server:${V}" "docker.io/fooololo/raccoon-server:${V}"
+          crane copy "ghcr.io/huluohu/raccoon-server:latest" "docker.io/fooololo/raccoon-server:latest"
 
       - name: 发布摘要
         run: |
           echo "## Docker Hub 发布完成 🦝" >> "$GITHUB_STEP_SUMMARY"
           echo "- \`fooololo/raccoon-server:${{ steps.ver.outputs.version }}\`（latest 已同步指向）" >> "$GITHUB_STEP_SUMMARY"
-          echo "- 架构：linux/amd64 + linux/arm64" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 来自 GHCR 的服务端复制（digest 与 GHCR 一致），未重新构建" >> "$GITHUB_STEP_SUMMARY"
 
-  # ---- 双架构构建 → 推 GHCR（与 Docker Hub 并行，互不依赖）----
+  # ---- 双架构构建 → 推 GHCR（全流水线唯一一次镜像构建）----
   publish-ghcr:
     needs: [backend, web, design]
     runs-on: ubuntu-latest
