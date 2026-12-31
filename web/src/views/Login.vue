@@ -120,8 +120,8 @@ async function submit() {
 /* flex:1 + width:100%：本页在 App.vue 里是 .app（display:flex）的直接子项，
    不占满的话会被 flex 收缩成内容宽并贴主轴起点（卡片缩在左上角）。 */
 .auth { flex: 1; width: 100%; display: flex; align-items: center; justify-content: center; min-height: 100vh; background: var(--bg); padding: 24px; }
-.card { width: 100%; max-width: 400px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-modal); padding: 32px; box-shadow: var(--shadow-2); }
-.brand { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-bottom: 24px; }
+.card { width: 100%; max-width: 400px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-modal); padding: 24px; box-shadow: var(--shadow-2); }
+.brand { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-bottom: 20px; }
 .brand-eyebrow { display: inline-flex; align-items: center; }
 .brand-dash { width: 16px; height: 2px; border-radius: 1px; background: var(--accent); margin-right: 8px; }
 form { display: flex; flex-direction: column; gap: 14px; }

@@ -105,19 +105,22 @@ onBeforeUnmount(() => {
   border: 1px solid transparent;
   cursor: pointer;
   font-weight: var(--weight-caption);
-  transition: background 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+  transition: background 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out,
+    transform 60ms ease-out;
   white-space: nowrap;
   box-sizing: border-box;
   line-height: 1.2;
 }
+/* 按压反馈：轻微缩放，手指/鼠标按下都有「按到了」。 */
+.rbtn:not(.rbtn--disabled):active { transform: scale(0.97); }
 .rbtn--md {
-  min-height: 38px;
-  padding: 8px 16px;
+  min-height: var(--ctrl-h);
+  padding: 7px 14px;
   font-size: var(--font-aux);
 }
 .rbtn--sm {
-  min-height: 30px;
-  padding: 4px 10px;
+  min-height: var(--ctrl-h-sm);
+  padding: 3px 9px;
   font-size: var(--font-caption);
 }
 .rbtn--accent { background: var(--accent); color: var(--on-accent); }

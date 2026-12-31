@@ -227,8 +227,12 @@ function onRowClick(row: T, index: number) {
 .rtable-row:focus-within .rtable-cell--actions > :deep(*) {
   opacity: 1;
 }
+/* 触屏没有 hover：操作钮常显，否则移动端永远看不见行操作。 */
+@media (hover: none) {
+  .rtable-cell--actions > :deep(*) { opacity: 1; }
+}
 .rtable-row--empty .rtable-cell--empty {
-  padding: 32px 12px;
+  padding: 24px 12px;
   text-align: center;
 }
 .rtable-empty-text {

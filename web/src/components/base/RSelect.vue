@@ -206,12 +206,12 @@ function onClear() {
 }
 .rselect-clear {
   position: absolute;
-  right: 8px;
+  right: 4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: none;
   border-radius: var(--radius-pill);

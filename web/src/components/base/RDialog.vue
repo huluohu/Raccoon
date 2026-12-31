@@ -250,7 +250,7 @@ function confirm() {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: 16px;
 }
 /* 遮罩色取 tokens.css 的 --scrim：抽屉 / 对话框 / 汉堡导航 /「更多」面板
    四个遮罩必须同源，否则会出现「同一操作两处深浅不一样」。
@@ -266,7 +266,7 @@ function confirm() {
   position: relative;
   width: 100%;
   max-width: 480px;
-  padding: 20px;
+  padding: 16px;
   border-radius: var(--radius-modal);
   background: var(--surface);
   box-shadow: var(--shadow-3);
@@ -296,7 +296,7 @@ function confirm() {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 20px;
+  margin-top: 14px;
 }
 /* 面板抽屉动效：180–240ms cubic-bezier(.2,.8,.2,1)（docs/07 §6）。 */
 .rdialog-enter-active,

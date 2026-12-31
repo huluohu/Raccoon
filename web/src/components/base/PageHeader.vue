@@ -50,7 +50,7 @@ withDefaults(
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
-  margin: 2px 0 20px;
+  margin: 2px 0 12px;
 }
 .phead-eyebrow { display: flex; align-items: center; margin-bottom: 8px; }
 /* 眉题前置短横线：强调色，是「这一屏开始了」的信号灯。 */
@@ -92,7 +92,7 @@ withDefaults(
   z-index: 5;
   background: var(--bg);
   margin-bottom: 0;
-  padding-bottom: 20px;
+  padding-bottom: 12px;
 }
 
 @media (max-width: 767px) {

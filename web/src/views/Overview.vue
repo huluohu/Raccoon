@@ -581,18 +581,18 @@ function goto(to: string) {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  padding: 20px 24px;
+  padding: var(--pad-panel);
   box-shadow: var(--shadow-1);
 }
-.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .card h2 { font-size: var(--font-title-2); font-weight: var(--weight-strong); color: var(--text-1); }
 /* 卡片网格：260px 下限（docs/14 §3.3），auto-fit 让空轨道塌陷。 */
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
-.quick-card { display: flex; flex-direction: column; gap: 12px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--gap-grid); }
+.quick-card { display: flex; flex-direction: column; gap: 10px; }
 .quick-hint { margin: 4px 0 0; font-size: var(--font-body); color: var(--text-2); }
 /* 主网格：趋势占 2fr、系统健康 1fr；<1024 塌成单列。 */
-.grid-main { display: grid; grid-template-columns: 2fr 1fr; gap: 18px; align-items: stretch; }
-.grid-two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: stretch; }
+.grid-main { display: grid; grid-template-columns: 2fr 1fr; gap: var(--gap-grid); align-items: stretch; }
+.grid-two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap-grid); align-items: stretch; }
 @media (max-width: 1279px) {
   .grid-main { grid-template-columns: 1fr; }
 }

@@ -174,7 +174,7 @@ async function create() {
 
 <style scoped>
 .wizard { flex: 1; width: 100%; display: flex; align-items: center; justify-content: center; min-height: 100vh; background: var(--bg); padding: 24px; }
-.card { width: 100%; max-width: 460px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-modal); padding: 32px; box-shadow: var(--shadow-2); }
+.card { width: 100%; max-width: 460px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-modal); padding: 24px; box-shadow: var(--shadow-2); }
 .brand { display: flex; justify-content: center; margin-bottom: 20px; }
 /* 步骤指示：当前步用色块 + 文字，色弱用户也能靠位置读出进度。 */
 .steps { list-style: none; display: flex; gap: 8px; margin: 0 0 20px; padding: 0; }

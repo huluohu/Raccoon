@@ -4,7 +4,7 @@ import { onMounted, onUnmounted } from 'vue'
 
 const props = withDefaults(defineProps<{ open: boolean; title?: string; width?: number }>(), {
   title: '',
-  width: 380,
+  width: 360,
 })
 const emit = defineEmits<{ (e: 'close'): void }>()
 
@@ -56,21 +56,26 @@ onUnmounted(() => document.removeEventListener('keydown', onKey))
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 16px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--border);
 }
 .dd-title { font-size: var(--font-title-3); font-weight: var(--weight-strong); }
 .dd-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
   border: none;
   background: transparent;
   color: var(--text-3);
   cursor: pointer;
   font-size: var(--font-body);
-  padding: 4px 8px;
+  padding: 0;
   border-radius: var(--radius-ctrl);
 }
 .dd-close:hover { background: var(--surface-2); color: var(--text-1); }
-.dd-body { flex: 1; overflow-y: auto; padding: 16px; }
+.dd-body { flex: 1; overflow-y: auto; padding: 12px 14px; }
 .drawer-enter-active .dd-panel,
 .drawer-leave-active .dd-panel { transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .drawer-enter-active .dd-mask,

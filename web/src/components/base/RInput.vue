@@ -190,15 +190,16 @@ function onClear() {
 .rinput-field--error:focus {
   outline-color: var(--danger);
 }
-/* 清除按钮占位绝对定位，右侧留出内边距，避免有值/无值时输入框宽度跳动。 */
+/* 清除按钮占位绝对定位，右侧留出内边距，避免有值/无值时输入框宽度跳动。
+   热区 28×28：20px 的 ✕ 在触屏上根本点不中（视觉 glyph 不变，只放大命中区）。 */
 .rinput-clear {
   position: absolute;
-  right: 8px;
+  right: 4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: none;
   border-radius: var(--radius-pill);

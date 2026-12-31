@@ -62,6 +62,15 @@ button {
   outline-offset: 2px;
 }
 
+/* 触屏按压反馈兜底：全站按钮按下轻微降透明。
+   触屏没有 hover/active 的任何原生视觉回应（此前全站 0 处 :active），
+   按了没反应会被读成「没点上」。布局零位移，不碰任何组件内部样式。 */
+@media (hover: none) {
+  button:not(:disabled):active {
+    opacity: 0.72;
+  }
+}
+
 /* 选中文本：强调色淡底（跟随主题） */
 ::selection {
   background: var(--accent-soft);

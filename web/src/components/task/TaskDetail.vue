@@ -538,7 +538,7 @@ async function onGenerateTaskSummary() {
 
 /* 区块之间用细分割线分区（对齐 base/DetailDrawer 的分隔风格）。 */
 .td-sec {
-  padding: 12px 0;
+  padding: 10px 0;
 }
 .td-sec + .td-sec {
   border-top: 1px solid var(--border);

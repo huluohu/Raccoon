@@ -188,7 +188,7 @@ const fmt = computed(() => props.format ?? ((v: number) => String(v)))
 }
 .tchart-empty {
   margin: 0;
-  padding: 24px 0;
+  padding: 16px 0;
   text-align: center;
   font-size: var(--font-aux);
   color: var(--text-3);

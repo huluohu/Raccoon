@@ -369,7 +369,7 @@ const degradeHint = computed(
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  padding: 20px 24px;
+  padding: var(--pad-panel);
   box-shadow: var(--shadow-1);
 }
 .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
@@ -377,11 +377,11 @@ const degradeHint = computed(
 .card-note { font-size: var(--font-aux); color: var(--text-3); }
 
 /* 三环：240px 以下放不下「环 + 图例」，auto-fit 让少数据时不空出轨道 */
-.donuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
+.donuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--gap-grid); }
 .donut-card { display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .donut-card h2 { align-self: flex-start; }
 
-.bw-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
+.bw-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--gap-grid); }
 .bw-item { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .bw-label { font-size: var(--font-aux); color: var(--text-3); }
 .bw-value { font-size: var(--font-title-2); color: var(--text-1); }

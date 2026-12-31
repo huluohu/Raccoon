@@ -31,7 +31,7 @@ const emit = defineEmits<{ (e: 'action'): void }>()
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  padding: 48px 20px;
+  padding: 32px 16px;
   text-align: center;
 }
 .rempty-title { font-size: var(--font-title-3); font-weight: var(--weight-semibold); color: var(--text-1); }

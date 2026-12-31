@@ -105,7 +105,32 @@
 
   --line-height-display: 1.25;
   --line-height-title: 1.25;
-  --line-height-body: 1.75;
+  --line-height-body: 1.6;
+
+  /* 密度：间距骨架（四主题共用，组件从这里取，不再各自硬编码）。
+     基线=紧凑控制台：壳 16 / 面板 14·16 / 网格 12 / 顶栏 52。
+     移动端各组件在 <768 再降一档；字号不动（字体大小是定过的调，不动）。 */
+  --pad-shell: 16px; /* 内容区四边外框 */
+  --pad-panel: 14px 16px; /* 面板卡内框 */
+  --pad-item: 8px 10px; /* 列表条目内框 */
+  --gap-grid: 12px; /* 卡片网格间距 */
+  --gap-stack: 10px; /* 区块纵向堆叠 */
+  --topbar-h: 52px; /* 顶栏高度 */
+  --ctrl-h: 34px; /* 控件（按钮/输入）标准高度 */
+  --ctrl-h-sm: 28px; /* 控件紧凑档（表格行内/次要动作） */
+}
+
+/* 移动端一档：小屏整体再收——所有消费这些 token 的组件自动跟随，
+   不用逐组件补 @media。 */
+@media (max-width: 767px) {
+  :root {
+    --pad-shell: 12px;
+    --pad-panel: 12px 14px;
+    --pad-item: 7px 10px;
+    --gap-grid: 10px;
+    --gap-stack: 8px;
+    --topbar-h: 50px;
+  }
 }
 
 [data-theme='scarf'] {

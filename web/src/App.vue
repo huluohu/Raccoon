@@ -479,14 +479,14 @@ onUnmounted(() => {
 /* ============ 侧导航：深底控制台骨架 ============ */
 .nav {
   position: relative;
-  width: 248px;
+  width: 224px;
   flex-shrink: 0;
-  padding: 20px 14px 16px;
+  padding: 14px 12px 12px;
   background: var(--nav-bg);
   border-right: 1px solid var(--nav-border);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
 }
 .brand { display: flex; align-items: center; padding: 0 6px 4px; }
 /* 深底上的字标：随主题反白（nav-text-strong），副标签用 nav-text。 */
@@ -508,12 +508,14 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 12px;
+  padding: 7px 10px;
   border-radius: var(--radius-ctrl);
   color: var(--nav-text);
   text-decoration: none;
-  transition: background 120ms ease-out, color 120ms ease-out;
+  transition: background var(--motion-micro, 120ms) ease-out, color 120ms ease-out;
 }
+/* 触屏按压反馈：全站此前零 :active，手指按下无任何视觉回应。 */
+.nav nav a:active { background: var(--nav-active-bg); }
 .nav-txt { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
 .nav-link-text { font-size: var(--font-body); font-weight: var(--weight-medium); }
 .nav-en {
@@ -550,8 +552,8 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 26px;
-  height: 26px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: none;
   border-radius: var(--radius-ctrl);
@@ -630,11 +632,11 @@ onUnmounted(() => {
 
 .main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 /* 指挥顶栏：提交框为主角，右侧是系统心跳（连接状态 + 等宽时钟 + 通知）。 */
-.topbar { padding: 0 24px; height: 60px; flex-shrink: 0; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; align-items: center; }
+.topbar { padding: 0 var(--pad-shell); height: var(--topbar-h); flex-shrink: 0; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; align-items: center; }
 /* 居中容器：与 .content-inner 完全同款（1440 上限 + 居中），顶栏与内容区左右缘对齐。 */
-.topbar-inner { width: 100%; max-width: 1440px; margin: 0 auto; display: flex; align-items: center; gap: 20px; }
+.topbar-inner { width: 100%; max-width: 1440px; margin: 0 auto; display: flex; align-items: center; gap: 12px; }
 .topbar-inner > :first-child { flex: 1; max-width: 620px; }
-.topbar-right { margin-left: auto; display: flex; align-items: center; gap: 14px; }
+.topbar-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
 /* 顶栏主题切换（2026-10-24 从侧栏挪入）：色板 + 当前主题名，紧凑一行。 */
 .theme-topbar-btn {
   display: inline-flex;
@@ -688,7 +690,7 @@ onUnmounted(() => {
   letter-spacing: 0.06em;
   color: var(--text-3);
 }
-.content { padding: 24px; flex: 1; min-width: 0; min-height: 0; overflow-y: auto; }
+.content { padding: var(--pad-shell); flex: 1; min-width: 0; min-height: 0; overflow-y: auto; }
 /* 超宽屏内容区上限：桌面阅读与六列表格的舒适宽度，居中留白对称。 */
 .content-inner { width: 100%; max-width: 1440px; margin: 0 auto; }
 

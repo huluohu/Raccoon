@@ -109,7 +109,7 @@ const detail = computed(() => {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  padding: 20px 22px;
+  padding: var(--pad-panel);
   display: flex;
   flex-direction: column;
   gap: 10px;

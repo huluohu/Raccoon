@@ -83,10 +83,10 @@ const emit = defineEmits<{
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  padding: 20px 24px;
+  padding: var(--pad-panel);
   box-shadow: var(--shadow-1);
 }
-.card--wide { margin-bottom: 18px; }
+.card--wide { margin-bottom: var(--gap-grid); }
 .card-head {
   display: flex;
   align-items: center;

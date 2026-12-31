@@ -556,7 +556,7 @@ onBeforeUnmount(() => {
 .dirty-dot { color: var(--warning); font-size: var(--font-aux); }
 /* 左分组导航在 SettingsNav 组件内（含它的响应式折行规则）；
    这里只留两栏布局本身。 */
-.layout { display: grid; grid-template-columns: 180px 1fr; gap: 28px; align-items: start; }
+.layout { display: grid; grid-template-columns: 180px 1fr; gap: var(--gap-grid); align-items: start; }
 
 /* 账号分组：左侧说明当前值，右侧表单；窄屏折成上下两行 */
 .acct-row {
@@ -575,7 +575,7 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   box-sizing: border-box;
 }
-.group { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); padding: 20px 24px; margin-bottom: 18px; box-shadow: var(--shadow-1); }
+.group { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); padding: var(--pad-panel); margin-bottom: var(--gap-stack); box-shadow: var(--shadow-1); }
 .group-title { font-size: var(--font-title-2); font-weight: var(--weight-strong); margin-bottom: 6px; }
 /* 分组说明是正文档：它解释这组配置管什么，用户不看就改不了。 */
 .group-desc { font-size: var(--font-body); color: var(--text-3); margin-bottom: 16px; line-height: 1.7; }
