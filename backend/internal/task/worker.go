@@ -191,7 +191,12 @@ func (w *Worker) Run(ctx context.Context, t *store.Task) {
 	var streamDone int64
 	var lastStreamTotal int64
 	var lastStreamDownloaded int64
+	var lastNote string
 	onProgress := func(p engine.Progress) {
+		if p.Note != "" && p.Note != lastNote {
+			lastNote = p.Note
+			_ = w.mgr.st.AppendEvent(t.ID, "info", "engine_note", p.Note, "")
+		}
 		w.lastItemCount = p.ItemCount
 		if p.ItemIndex > lastItem {
 			// 进入下一条目：上一条的字节总量计入累计（含跳过/秒完的小视频）。
@@ -942,6 +947,8 @@ func guessKind(ext string) string {
 		return "image"
 	case ".srt", ".vtt", ".ass":
 		return "subtitle"
+	case ".html", ".htm", ".md":
+		return "document"
 	case ".json", ".info.json", ".description", ".txt", ".nfo":
 		return "metadata"
 	}
@@ -970,6 +977,10 @@ func guessMime(ext string) string {
 		return "image/png"
 	case ".webp":
 		return "image/webp"
+	case ".html", ".htm":
+		return "text/html"
+	case ".md":
+		return "text/markdown"
 	}
 	return ""
 }

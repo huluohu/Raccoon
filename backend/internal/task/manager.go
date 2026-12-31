@@ -313,7 +313,7 @@ func (m *Manager) startWorker(_ context.Context, t *store.Task) {
 	m.cancels[t.ID] = cancel
 	m.running[t.ID] = true
 	m.mu.Unlock()
-	eng := m.engines.EngineFor(t.URL)
+	eng := m.engines.EngineForKind(t.Kind, t.URL)
 	if m.engineFor != nil {
 		eng = m.engineFor(t.URL)
 	}
@@ -577,6 +577,8 @@ func (m *Manager) Submit(items []SubmitItem, source, sourceRef string) ([]Submit
 			platform = "115"
 		} else if kind == KindAmule {
 			platform = "amule"
+		} else if kind == KindWebpage {
+			platform = "webpage" // 平台帽子兼作并发分组：platform_cap 默认 2 即网页并发上限
 		}
 		quality := it.Quality
 		if quality == "" {
@@ -680,7 +682,13 @@ const PreviewResolveTimeout = 45 * time.Second
 //  2. 主出口遇网络类异常 → 换备用出口（直连）重试一次；
 //  3. 每次尝试用全新 ctx，避免第一次超时把第二次一起拖死。
 func (m *Manager) Preview(ctx context.Context, url string, proxyOpt ...string) (*store.ParsePreview, error) {
-	eng := m.engines.EngineFor(url)
+	return m.PreviewKind(ctx, "", url, proxyOpt...)
+}
+
+// PreviewKind 带任务 kind 的解析预览（kind=webpage 时预览走存网页引擎，
+// 与任务执行同口径）。
+func (m *Manager) PreviewKind(ctx context.Context, kind, url string, proxyOpt ...string) (*store.ParsePreview, error) {
+	eng := m.engines.EngineForKind(kind, url)
 	if m.engineFor != nil {
 		eng = m.engineFor(url)
 	}

@@ -30,6 +30,9 @@ type Progress struct {
 	// 在每个视频开始时清零回跳、被误读为「进度不对」。
 	ItemIndex int
 	ItemCount int
+	// Note 阶段说明（网页存档等无字节进度的引擎用）：worker 写任务事件，
+	// 不进进度字段。空=无说明。
+	Note string
 }
 
 // DownloadedFile 引擎产物（绝对路径）。

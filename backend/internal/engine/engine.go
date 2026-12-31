@@ -24,6 +24,7 @@ type Set struct {
 	MGTV       *MgtvEngine     // 芒果TV（自研解析，免费内容免登录）
 	Tencent    *TencentEngine  // 腾讯视频（自研解析，免费内容免登录）
 	Telegram   *TelegramEngine // Telegram 频道帖子（自研解析 embed 公开页）
+	Webpage    *WebpageEngine  // 存网页（普通网页 → 单 HTML/Markdown/截图）
 	FFmpegBin  string          // 可为空（降级）
 	FFprobeBin string          // 可为空（降级）；由 NewSet 自动探测，与 ffmpeg 同目录
 	ffmpegErr  error           // 缓存 ffmpeg 自检结果
@@ -49,6 +50,7 @@ func NewSet(ytdlpBin, ffmpegBin string) *Set {
 		MGTV:       NewMgtvEngine(ytdlp),
 		Tencent:    NewTencentEngine(ytdlp),
 		Telegram:   NewTelegramEngine(ytdlp),
+		Webpage:    NewWebpageEngine(),
 		FFmpegBin:  ffmpegBin,
 		FFprobeBin: ffprobeBin,
 	}
@@ -107,7 +109,21 @@ func (s *Set) EngineFor(rawURL string) Engine {
 	if IsGalleryURL(rawURL) {
 		return s.GalleryDL
 	}
+	// 普通网页（博客/文档/新闻等无平台 extractor 的页面）走存网页引擎：
+	// yt-dlp generic 对这类页面只会报 Unsupported URL，存档才是用户要的。
+	if s.Webpage != nil && IsWebpageURL(rawURL) {
+		return s.Webpage
+	}
 	return s.YTDLP
+}
+
+// EngineForKind 按任务 kind 选引擎：kind=webpage 强制存网页（用户显式选
+// 「存网页」模式时，哪怕是已知平台链接也按网页存）；其余按 URL 路由。
+func (s *Set) EngineForKind(kind, rawURL string) Engine {
+	if kind == "webpage" && s.Webpage != nil {
+		return s.Webpage
+	}
+	return s.EngineFor(rawURL)
 }
 
 // GalleryAvailable gallery-dl 自检（图片类任务提交前调用，缺失时该任务失败而非全局失败）。
