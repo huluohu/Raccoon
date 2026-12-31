@@ -107,6 +107,7 @@ RUN set -e; \
 # 软链可用：Chrome 按 /proc/self/exe 真路径找同目录 .pak/.so。
 # locales 只留 en-US/zh-CN/zh-TW（全量 53MB，页面渲染用不到其余语言包）。
 ARG TARGETARCH
+ARG BUILDARCH
 ARG CHROME_VERSION=159.0.8154.112
 RUN set -e; \
     touch /tmp/.ts; \
@@ -125,8 +126,12 @@ RUN set -e; \
     ln -s /opt/chrome-headless-shell/chrome-headless-shell /usr/local/bin/chrome-headless-shell; \
     rm -f /tmp/chs.zip; \
     chrome-headless-shell --version; \
-    chrome-headless-shell --no-sandbox --disable-gpu \
-      --user-data-dir=/tmp/chs-smoke --dump-dom about:blank >/dev/null; \
+    if [ "${TARGETARCH}" = "${BUILDARCH}" ]; then \
+      chrome-headless-shell --no-sandbox --disable-gpu \
+        --user-data-dir=/tmp/chs-smoke --dump-dom about:blank >/dev/null; \
+    else \
+      echo "跨架构构建（QEMU 下 Chrome zygote 必崩），跳过渲染冒烟，仅验 --version"; \
+    fi; \
     rm -rf /tmp/chs-smoke; \
     find / -xdev -newer /tmp/.ts -exec touch -h -d @946684800 {} + 2>/dev/null || true; \
     rm -f /tmp/.ts
