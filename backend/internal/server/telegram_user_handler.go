@@ -24,7 +24,7 @@ func (f tgUserFallback) LoggedIn() bool { return f.m.LoggedIn() }
 
 func (f tgUserFallback) DownloadPost(ctx context.Context, channel string, postID int, destDir string,
 	nameFor func(title string, index int, ext string) string,
-	progress func(downloaded int64)) ([]engine.TelegramPostFile, error) {
+	progress func(downloaded, total int64)) ([]engine.TelegramPostFile, error) {
 	got, err := f.m.DownloadPost(ctx, channel, postID, destDir, nameFor, progress)
 	if err != nil {
 		return nil, err

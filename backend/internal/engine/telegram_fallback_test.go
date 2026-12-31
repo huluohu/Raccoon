@@ -12,19 +12,23 @@ import (
 )
 
 type fakeFallback struct {
-	loggedIn bool
-	files    []TelegramPostFile
-	err      error
-	called   bool
+	loggedIn   bool
+	files      []TelegramPostFile
+	err        error
+	called     bool
+	progressFn func(progress func(downloaded, total int64)) // 非空时在 DownloadPost 里回调进度
 }
 
 func (f *fakeFallback) LoggedIn() bool { return f.loggedIn }
 func (f *fakeFallback) DownloadPost(ctx context.Context, channel string, postID int, destDir string,
 	nameFor func(title string, index int, ext string) string,
-	progress func(downloaded int64)) ([]TelegramPostFile, error) {
+	progress func(downloaded, total int64)) ([]TelegramPostFile, error) {
 	f.called = true
 	if channel != "pppp1993" || postID != 37828 {
 		return nil, errors.New("频道/帖子解析错")
+	}
+	if f.progressFn != nil {
+		f.progressFn(progress)
 	}
 	// 命名规则：标题 + [channel_postid].ext
 	if name := nameFor("标题", 0, ".mp4"); !strings.Contains(name, "[pppp1993_37828].mp4") {
@@ -132,5 +136,34 @@ func TestTelegramNotLoggedInPublicBannedGuidesLogin(t *testing.T) {
 	var ee *EngineError
 	if !errors.As(err, &ee) || ee.Code != "AUTH_REQUIRED" || !strings.Contains(ee.Message, "扫码登录") {
 		t.Fatalf("未登录封禁应引导扫码: %v", err)
+	}
+}
+
+// 进度映射：回退下载报的字节/总大小要换成真实百分比透传给 worker，
+// 不许恒报 -1——否则前端永远渲染「大小未知」的不确定动画进度条。
+func TestTelegramFallbackProgressHasPercent(t *testing.T) {
+	fb := &fakeFallback{
+		loggedIn: true,
+		progressFn: func(progress func(downloaded, total int64)) {
+			progress(50, 100)
+		},
+	}
+	e := NewTelegramEngine(nil)
+	e.SetFallback(fb)
+	var got []Progress
+	_, err := e.Download(context.Background(), "https://t.me/pppp1993/37828", DownloadOpts{SaveDir: t.TempDir()},
+		func(p Progress) { got = append(got, p) })
+	if err != nil {
+		t.Fatalf("下载不应报错: %v", err)
+	}
+	if len(got) == 0 {
+		t.Fatal("应收到进度回调")
+	}
+	p := got[0]
+	if p.Total != 100 {
+		t.Fatalf("Total 应透传 100: %+v", p)
+	}
+	if p.Percent < 49.9 || p.Percent > 50.1 {
+		t.Fatalf("Percent 应为真实百分比 50: %+v", p)
 	}
 }

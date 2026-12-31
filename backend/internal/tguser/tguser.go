@@ -403,10 +403,11 @@ type PostMedia struct {
 
 // DownloadPost 用登录会话下载频道帖子媒体（组图全下）到 destDir。
 // nameFor 由调用方按现有命名规则给文件名（不含扩展名时用媒体自带扩展名补齐）。
-// progress 回调已下载字节（可为 nil）。
+// progress 回调已下载字节与总大小（总大小来自 Telegram 元数据，组图累加；
+// 可为 nil）。
 func (m *Manager) DownloadPost(ctx context.Context, channel string, postID int, destDir string,
 	nameFor func(title string, index int, ext string) string,
-	progress func(downloaded int64)) ([]PostMedia, error) {
+	progress func(downloaded, total int64)) ([]PostMedia, error) {
 	if !m.LoggedIn() {
 		return nil, ErrNotLoggedIn
 	}
@@ -465,6 +466,14 @@ func (m *Manager) DownloadPost(ctx context.Context, channel string, postID int, 
 			return fmt.Errorf("帖子 %s/%d 不存在或账号无权查看", channel, postID)
 		}
 		dl := downloader.NewDownloader()
+		// 总大小上报：Telegram 元数据自带每个媒体的真实大小（组图累加），
+		// 不报上去前端只能渲染「大小未知」的不确定动画进度条。
+		var total int64
+		for _, msg := range msgs {
+			if _, _, size, ok := mediaLocation(msg); ok {
+				total += size
+			}
+		}
 		var downloaded int64
 		for i, msg := range msgs {
 			loc, ext, size, ok := mediaLocation(msg)
@@ -477,7 +486,7 @@ func (m *Manager) DownloadPost(ctx context.Context, channel string, postID int, 
 			w := &countWriter{path: path, onWrite: func(n int64) {
 				downloaded += n
 				if progress != nil {
-					progress(downloaded)
+					progress(downloaded, total)
 				}
 			}}
 			if err := w.open(); err != nil {

@@ -22,7 +22,7 @@ type TelegramUserFallback interface {
 	LoggedIn() bool
 	DownloadPost(ctx context.Context, channel string, postID int, destDir string,
 		nameFor func(title string, index int, ext string) string,
-		progress func(downloaded int64)) ([]TelegramPostFile, error)
+		progress func(downloaded, total int64)) ([]TelegramPostFile, error)
 }
 
 // TelegramPostFile 回退下载产物（与 tguser.PostMedia 同形，避免 engine 反向依赖）。
@@ -195,10 +195,20 @@ func (t *TelegramEngine) downloadViaLogin(ctx context.Context, rawURL string, op
 		}
 		return strings.Replace(directNameTmpl(title, id), ".%(ext)s", ext, 1)
 	}
-	progress := func(downloaded int64) {
-		if onProgress != nil {
-			onProgress(Progress{Percent: -1, Downloaded: downloaded})
+	// 总大小与百分比如实上报：Telegram 元数据给真实大小，前端据此从
+	// 「大小未知」的不确定动画切换成真实百分比进度条。
+	progress := func(downloaded, total int64) {
+		if onProgress == nil {
+			return
 		}
+		pct := -1.0
+		if total > 0 {
+			pct = float64(downloaded) / float64(total) * 100
+			if pct > 100 {
+				pct = 100
+			}
+		}
+		onProgress(Progress{Percent: pct, Downloaded: downloaded, Total: total})
 	}
 	got, err := t.fallback.DownloadPost(ctx, channel, postID, opts.SaveDir, nameFor, progress)
 	if err != nil {

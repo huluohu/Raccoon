@@ -323,6 +323,7 @@ func (m *Manager) Retry(taskID string) error {
 			"fix_hint":         nil,
 			"cancel_requested": false,
 			"scheduled_at":     nil,
+			"finished_at":      nil, // 终态时间一并清掉，否则重试中的任务详情还挂着「完成」（实测踩过）
 		}, t.Status); err != nil {
 			return err
 		}
@@ -407,6 +408,7 @@ func (m *Manager) RetryVia(taskID, kind string) error {
 		"fix_hint":         nil,
 		"cancel_requested": false,
 		"scheduled_at":     nil,
+		"finished_at":      nil, // 同 Retry：终态时间不清会残留到重试中的任务详情
 		"route_path":       AppendRoutePath(t.RoutePath, "本地下载失败 → 转 115"),
 	}
 	if t.Status == StatusFailed {
@@ -447,6 +449,7 @@ func (m *Manager) RetryWithProxy(taskID, proxy string) error {
 		"fix_hint":         nil,
 		"cancel_requested": false,
 		"scheduled_at":     nil,
+		"finished_at":      nil, // 同 Retry：终态时间不清会残留到重试中的任务详情
 		"route_path":       AppendRoutePath(t.RoutePath, "手动切换代理重试"),
 	}
 	if t.Status == StatusFailed {
