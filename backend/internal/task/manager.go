@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -40,9 +41,13 @@ type Manager struct {
 	// tick 都发 system.warn，SSE 被持续刷屏——2026-12-31 功能审查修）。
 	diskWarnShown bool
 
-	done      chan struct{}
-	stopOnce  sync.Once
-	startedAt time.Time
+	done     chan struct{}
+	stopOnce sync.Once
+	// shuttingDown 进程停机标志：Stop 一开始就置位。worker 因停机被
+	// cancel 时据此与「用户取消」区分——停机中断回 waiting 续传，
+	// 不终态化（此前一律 markCancelled，重启恢复扫描碰不到）。
+	shuttingDown atomic.Bool
+	startedAt    time.Time
 
 	// workerCtx 是运行中 worker 的父上下文，与调度循环 ctx 解耦。
 	//
@@ -86,6 +91,7 @@ func (m *Manager) Start(ctx context.Context) {
 // 等待超时（ctx 到期）后会 cancel 所有 worker ctx 强制收尾——
 // 否则一个卡住的下载会把停机拖到调用方超时，编排器迟迟拉不起新实例。
 func (m *Manager) Stop(ctx context.Context) {
+	m.shuttingDown.Store(true)
 	m.stopOnce.Do(func() { close(m.done) })
 	// 等待运行中 worker 自然退出（每 200ms 查一次，上限由 ctx 控制）。
 	t := time.NewTicker(200 * time.Millisecond)
@@ -125,7 +131,7 @@ func (m *Manager) loop(ctx context.Context) {
 }
 
 // recoverInterrupted 启动恢复扫描（docs/05 §3.1）：parsing/downloading/post → 回 waiting
-// + wait_reason='interrupted'——如实说明「无法保证从原字节位置续传」。
+// + wait_reason='interrupted'，进度保留，重新领取后按引擎能力续传。
 func (m *Manager) recoverInterrupted() {
 	for _, from := range []string{"parsing", "downloading", "post"} {
 		var ids []string
@@ -146,15 +152,34 @@ func (m *Manager) recoverInterrupted() {
 				"status":      "waiting",
 				"wait_reason": "interrupted",
 				"speed_bps":   0,
-				"progress":    0,
+				// 进度不清零：.part/已落盘字节还在，续传后进度接着走，
+				// 清零会让用户以为从头再来。
 			}, from)
-			_ = m.st.AppendEvent(id, "warn", "interrupted", "进程重启，任务被中断；无法保证从原字节位置续传，将重新排队", "")
+			_ = m.st.AppendEvent(id, "warn", "interrupted", "进程重启中断，已自动重新排队续传", "")
 			m.hub.Broadcast("task.status", map[string]any{"task_id": id, "status": "waiting", "wait_reason": "interrupted"})
 		}
 		if len(ids) > 0 {
 			m.log.Info("恢复扫描完成", map[string]any{"status": from, "count": len(ids)})
 		}
 	}
+}
+
+// isShuttingDown 进程是否正在停机（Stop 已调用）。
+func (m *Manager) isShuttingDown() bool { return m.shuttingDown.Load() }
+
+// interruptTask 停机中断收口：任务回 waiting+interrupted 等重启后续传，
+// 不标 cancelled/failed、不递增 attempt、进度保留。用户主动取消不走这里。
+func (m *Manager) interruptTask(taskID, from string) {
+	cur, err := m.st.GetTask(taskID)
+	if err == nil && (cur.Status == "cancelled" || cur.Status == "failed" || cur.Status == "done") {
+		return
+	}
+	_ = m.st.UpdateTaskFields(taskID, map[string]any{
+		"status": "waiting", "wait_reason": "interrupted", "speed_bps": 0,
+		"scheduled_at": time.Now().UnixMilli(),
+	}, from)
+	_ = m.st.AppendEvent(taskID, "warn", "interrupted", "进程重启中断，已自动重新排队续传", "")
+	m.hub.Broadcast("task.status", map[string]any{"task_id": taskID, "status": "waiting", "wait_reason": "interrupted"})
 }
 
 // tick 一次调度：领 due → 闸门 → CAS 领取 → 起 worker。

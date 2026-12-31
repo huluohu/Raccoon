@@ -154,14 +154,26 @@ func (e *ExternalExecutor) runQB(ctx context.Context, t *store.Task) {
 		e.failWithRoute(t, "QB_UNAVAILABLE", "未配置 qBittorrent 连接，该任务无法执行", fixHintGotoSettings(), "qB 不可用")
 		return
 	}
-	hash, err := e.qb.AddMagnet(ctx, t.URL, QBAddOptions{
-		SavePath: t.SavePath,
-	})
-	if err != nil {
-		e.failWithRoute(t, "QB_SUBMIT_FAILED", err.Error(), fixHintGotoSettings(), "qB 提交失败")
-		return
+	hash := t.ExternalRef
+	if hash != "" {
+		// 重启恢复：种子已在 qB 里，凭 hash 重挂轮询，不重复提交。
+		_ = e.mgr.st.AppendEvent(t.ID, "info", "qb_reattach", "进程重启，已重新挂上 qBittorrent 轮询", fmt.Sprintf(`{"hash":%q}`, hash))
+	} else {
+		var err error
+		hash, err = e.qb.AddMagnet(ctx, t.URL, QBAddOptions{
+			SavePath: t.SavePath,
+		})
+		if err != nil {
+			if e.mgr.isShuttingDown() {
+				e.mgr.interruptTask(t.ID, "parsing")
+				return
+			}
+			e.failWithRoute(t, "QB_SUBMIT_FAILED", err.Error(), fixHintGotoSettings(), "qB 提交失败")
+			return
+		}
+		_ = e.mgr.st.UpdateTaskFields(t.ID, map[string]any{"external_ref": hash}, "parsing")
+		_ = e.mgr.st.AppendEvent(t.ID, "info", "qb_submitted", "已提交到 qBittorrent", fmt.Sprintf(`{"hash":%q}`, hash))
 	}
-	_ = e.mgr.st.AppendEvent(t.ID, "info", "qb_submitted", "已提交到 qBittorrent", fmt.Sprintf(`{"hash":%q}`, hash))
 	_ = e.mgr.st.UpdateTaskFields(t.ID, map[string]any{
 		"title":  t.Title,
 		"engine": "qbittorrent",
@@ -183,7 +195,7 @@ func (e *ExternalExecutor) pollQB(ctx context.Context, t *store.Task, hash strin
 	for {
 		select {
 		case <-ctx.Done():
-			e.markCancelled(t.ID, "downloading")
+			e.interruptedOrCancelled(t.ID, "downloading")
 			return
 		case <-ticker.C:
 		}
@@ -201,6 +213,10 @@ func (e *ExternalExecutor) pollQB(ctx context.Context, t *store.Task, hash strin
 			queryErrs++
 			if queryErrs < t.MaxAttempts {
 				continue
+			}
+			if e.mgr.isShuttingDown() {
+				e.mgr.interruptTask(t.ID, "downloading")
+				return
 			}
 			e.fail(t.ID, "QB_QUERY_FAILED", err.Error(), fixHintRetry())
 			return
@@ -293,21 +309,33 @@ func (e *ExternalExecutor) runN115(ctx context.Context, t *store.Task) {
 		e.failN115(t, "N115_UNAVAILABLE", "未配置 115 连接，该任务无法执行", fixHintGotoSettings())
 		return
 	}
-	sub, err := e.n115.SubmitOffline(ctx, N115Request{
-		URL:    t.URL,
-		WPPath: t.SavePath,
-	})
-	if err != nil {
-		e.failN115(t, "N115_SUBMIT_FAILED", err.Error(), fixHintGotoSettings())
-		return
+	ref := t.ExternalRef
+	subName := ""
+	if ref != "" {
+		_ = e.mgr.st.AppendEvent(t.ID, "info", "n115_reattach", "进程重启，已重新挂上 115 离线任务轮询", fmt.Sprintf(`{"ref":%q}`, ref))
+	} else {
+		sub, err := e.n115.SubmitOffline(ctx, N115Request{
+			URL:    t.URL,
+			WPPath: t.SavePath,
+		})
+		if err != nil {
+			if e.mgr.isShuttingDown() {
+				e.mgr.interruptTask(t.ID, "parsing")
+				return
+			}
+			e.failN115(t, "N115_SUBMIT_FAILED", err.Error(), fixHintGotoSettings())
+			return
+		}
+		ref = sub.OfflineID
+		if ref == "" {
+			ref = sub.TaskID
+		}
+		subName = sub.Name
+		_ = e.mgr.st.UpdateTaskFields(t.ID, map[string]any{"external_ref": ref}, "parsing")
+		_ = e.mgr.st.AppendEvent(t.ID, "info", "n115_submitted", "已提交 115 离线任务", fmt.Sprintf(`{"ref":%q}`, ref))
 	}
-	ref := sub.OfflineID
-	if ref == "" {
-		ref = sub.TaskID
-	}
-	_ = e.mgr.st.AppendEvent(t.ID, "info", "n115_submitted", "已提交 115 离线任务", fmt.Sprintf(`{"ref":%q}`, ref))
 	_ = e.mgr.st.UpdateTaskFields(t.ID, map[string]any{
-		"title":      firstNonEmptyStr(sub.Name, t.Title),
+		"title":      firstNonEmptyStr(subName, t.Title),
 		"engine":     "115",
 		"route_path": AppendRoutePath(t.RoutePath, "115 提交成功"),
 	}, "parsing")
@@ -327,7 +355,7 @@ func (e *ExternalExecutor) pollN115(ctx context.Context, t *store.Task, ref stri
 	for {
 		select {
 		case <-ctx.Done():
-			e.markCancelled(t.ID, "downloading")
+			e.interruptedOrCancelled(t.ID, "downloading")
 			return
 		case <-ticker.C:
 		}
@@ -340,6 +368,10 @@ func (e *ExternalExecutor) pollN115(ctx context.Context, t *store.Task, ref stri
 			queryErrs++
 			if queryErrs < t.MaxAttempts {
 				continue
+			}
+			if e.mgr.isShuttingDown() {
+				e.mgr.interruptTask(t.ID, "downloading")
+				return
 			}
 			e.fail(t.ID, "N115_QUERY_FAILED", err.Error(), fixHintRetry())
 			return
@@ -389,11 +421,20 @@ func (e *ExternalExecutor) runAmule(ctx context.Context, t *store.Task) {
 		return
 	}
 	hash := amule.Ed2kHash(t.URL)
-	if err := amuleClient.Add(ctx, t.URL); err != nil {
-		e.failWithRoute(t, "AMULE_SUBMIT_FAILED", err.Error(), fixHintGotoSettings(), "aMule 提交失败")
-		return
+	if t.ExternalRef != "" {
+		_ = e.mgr.st.AppendEvent(t.ID, "info", "amule_reattach", "进程重启，已重新挂上 aMule 轮询", fmt.Sprintf(`{"hash":%q}`, hash))
+	} else {
+		if err := amuleClient.Add(ctx, t.URL); err != nil {
+			if e.mgr.isShuttingDown() {
+				e.mgr.interruptTask(t.ID, "parsing")
+				return
+			}
+			e.failWithRoute(t, "AMULE_SUBMIT_FAILED", err.Error(), fixHintGotoSettings(), "aMule 提交失败")
+			return
+		}
+		_ = e.mgr.st.UpdateTaskFields(t.ID, map[string]any{"external_ref": hash}, "parsing")
+		_ = e.mgr.st.AppendEvent(t.ID, "info", "amule_submitted", "已提交到 aMule", fmt.Sprintf(`{"hash":%q}`, hash))
 	}
-	_ = e.mgr.st.AppendEvent(t.ID, "info", "amule_submitted", "已提交到 aMule", fmt.Sprintf(`{"hash":%q}`, hash))
 	_ = e.mgr.st.UpdateTaskFields(t.ID, map[string]any{
 		"title":  t.Title,
 		"engine": "amule",
@@ -414,7 +455,7 @@ func (e *ExternalExecutor) pollAmule(ctx context.Context, amuleClient AmuleClien
 	for {
 		select {
 		case <-ctx.Done():
-			e.markCancelled(t.ID, "downloading")
+			e.interruptedOrCancelled(t.ID, "downloading")
 			return
 		case <-ticker.C:
 		}
@@ -434,6 +475,10 @@ func (e *ExternalExecutor) pollAmule(ctx context.Context, amuleClient AmuleClien
 			queryErrs++
 			if queryErrs < t.MaxAttempts {
 				continue
+			}
+			if e.mgr.isShuttingDown() {
+				e.mgr.interruptTask(t.ID, "downloading")
+				return
 			}
 			e.fail(t.ID, "AMULE_QUERY_FAILED", err.Error(), fixHintRetry())
 			return
@@ -543,7 +588,7 @@ func (e *ExternalExecutor) failN115(t *store.Task, code, msg, hint string) {
 		"platform":   "qb",
 		"status":     StatusWaiting,
 		"route_path": newRoute,
-		"error_code": "", "error_message": "", "fix_hint": "",
+		"error_code": "", "error_message": "", "fix_hint": "", "external_ref": "",
 	}, "")
 	if err != nil {
 		// CAS 失败（状态已被并发推进）：回落普通失败，不重试转移。
@@ -555,6 +600,20 @@ func (e *ExternalExecutor) failN115(t *store.Task, code, msg, hint string) {
 	e.mgr.hub.Broadcast("task.status", map[string]any{
 		"task_id": t.ID, "status": "waiting", "route_path": newRoute,
 	})
+}
+
+// interruptedOrCancelled ctx 被取消时分流：用户取消 → cancelled；
+// 进程停机 → 回 waiting 重启后凭 external_ref 重挂轮询，不终态化。
+func (e *ExternalExecutor) interruptedOrCancelled(taskID, from string) {
+	if cur, err := e.mgr.st.GetTask(taskID); err == nil && cur.CancelRequested {
+		e.markCancelled(taskID, from)
+		return
+	}
+	if e.mgr.isShuttingDown() {
+		e.mgr.interruptTask(taskID, from)
+		return
+	}
+	e.markCancelled(taskID, from)
 }
 
 // markCancelled 置取消。

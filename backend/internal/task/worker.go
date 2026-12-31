@@ -274,11 +274,18 @@ func (w *Worker) Run(ctx context.Context, t *store.Task) {
 		}
 	}
 	if err != nil {
-		// 下载失败：清理 yt-dlp 留下的 .part / .ytdl 孤儿文件。
-		// 只清本次下载开始后新增的临时文件，不动之前已存在的文件。
-		if n := engine.CleanOrphanFiles(saveDir, before); n > 0 {
-			_ = w.mgr.st.AppendEvent(t.ID, "info", "orphan_cleaned",
-				fmt.Sprintf("已清理 %d 个下载中断产生的临时文件", n), "")
+		// .part 清理只在用户主动取消时做：停机中断/自动重试/手动重试
+		// 都要靠 .part 续传（yt-dlp 自带 continue，直链同理走 Range），
+		// 删了就只能从头下。
+		userCancelled := false
+		if cur, e := w.mgr.st.GetTask(t.ID); e == nil && cur.CancelRequested {
+			userCancelled = true
+		}
+		if userCancelled {
+			if n := engine.CleanOrphanFiles(saveDir, before); n > 0 {
+				_ = w.mgr.st.AppendEvent(t.ID, "info", "orphan_cleaned",
+					fmt.Sprintf("已清理 %d 个下载中断产生的临时文件", n), "")
+			}
 		}
 		w.handleEngineErr(ctx, t, "downloading", err, proxy)
 		return
@@ -304,7 +311,13 @@ func (w *Worker) Run(ctx context.Context, t *store.Task) {
 	}
 	files = w.convertFiles(ctx, t, files)
 	if ctx.Err() != nil {
-		w.markCancelled(t.ID, "post")
+		if cur, e := w.mgr.st.GetTask(t.ID); e == nil && cur.CancelRequested {
+			w.markCancelled(t.ID, "post")
+		} else if w.mgr.isShuttingDown() {
+			w.mgr.interruptTask(t.ID, "post")
+		} else {
+			w.markCancelled(t.ID, "post")
+		}
 		return
 	}
 	// ffprobe 产物校验（warn 级别，不影响 done 终态）。
@@ -492,9 +505,9 @@ var errAlreadyTerminal = errors.New("task already terminal")
 
 // handleEngineErr 引擎错误分类处理：取消 → cancelled；可重试 → 退避回 waiting；否则 failed。
 func (w *Worker) handleEngineErr(ctx context.Context, t *store.Task, from string, err error, exitUsed string) {
-	// 取消优先判定（进程被杀/用户取消）；以 DB 最新状态为准。
 	cur, curErr := w.mgr.st.GetTask(t.ID)
-	if errors.Is(err, context.Canceled) || (curErr == nil && cur.CancelRequested) {
+	// 用户主动取消优先：以 DB cancel_requested 为准，照旧 cancelled。
+	if curErr == nil && cur.CancelRequested {
 		w.markCancelled(t.ID, from)
 		return
 	}
@@ -505,7 +518,14 @@ func (w *Worker) handleEngineErr(ctx context.Context, t *store.Task, from string
 		code, msg = ee.Code, ee.Message
 		detail = ee.Detail
 	}
-	if code == "CANCELLED" {
+	// 进程停机打断：回 waiting 续传，不终态化、不计 attempt。
+	// 引擎被杀时报错形态不一（context.Canceled / CANCELLED / 退出码），
+	// 停机期间 ctx 已取消即按中断处理。
+	if w.mgr.isShuttingDown() && (errors.Is(err, context.Canceled) || code == "CANCELLED" || ctx.Err() != nil) {
+		w.mgr.interruptTask(t.ID, from)
+		return
+	}
+	if errors.Is(err, context.Canceled) || code == "CANCELLED" {
 		w.markCancelled(t.ID, from)
 		return
 	}

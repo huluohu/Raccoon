@@ -77,6 +77,6 @@ describe('waitReasonWithCountdown', () => {
     const { waitReasonWithCountdown } = await importFmt()
     expect(
       waitReasonWithCountdown({ status: 'waiting', wait_reason: 'interrupted', scheduled_at: 999 }, 0),
-    ).toBe('进程重启后重新排队')
+    ).toBe('进程重启中断，已自动重新排队续传')
   })
 })

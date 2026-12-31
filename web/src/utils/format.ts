@@ -76,7 +76,7 @@ export const STATUS_TEXT: Record<string, string> = {
 /** 等待原因文案（wait_reason → 人话）。 */
 export const WAIT_REASON_TEXT: Record<string, string> = {
   auto_retry: '等待自动重试',
-  interrupted: '进程重启后重新排队',
+  interrupted: '进程重启中断，已自动重新排队续传',
   worker_panic: '内部异常后重新排队',
   need_login: '需要登录，请到连接页更新凭据',
   disk_check: '等待磁盘检查',

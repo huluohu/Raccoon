@@ -69,7 +69,7 @@ func (s *Store) CreateTask(t *Task) error {
 // CreateTaskDeduped 落库并可关判重。
 //
 // dedupe=false 供 Web 手动提交用：用户明示同链接重复提交不拦截
-//（2026-12-29「不要乱拦截」），再提交一次就是再下一次。库层唯一索引
+// （2026-12-29「不要乱拦截」），再提交一次就是再下一次。库层唯一索引
 // 已随 0019 撤除，判重只剩这里的 activeByDedupe 应用层检查。
 func (s *Store) CreateTaskDeduped(t *Task, dedupe bool) error {
 	if dedupe {
@@ -136,13 +136,13 @@ const taskSelect = `SELECT t.id, t.parent_id, t.kind, t.source, t.source_ref, t.
 	t.resume_supported, t.engine, t.engine_version, t.config_version, t.attempt, t.max_attempts,
 	t.error_code, t.error_message, t.fix_hint, t.cancel_requested, t.route_path, t.scheduled_at,
 	t.created_at, t.updated_at, t.started_at, t.finished_at, t.priority, t.convert_to, t.proxy, t.summary,
-	t.media_url, t.media_host, t.exit_used, t.playlist_items FROM tasks t`
+	t.media_url, t.media_host, t.exit_used, t.playlist_items, t.external_ref FROM tasks t`
 
 func scanTask(row *sql.Row) (*Task, error) {
 	var t Task
 	var parentID, sourceRef, platform, title, thumb, waitReason, quality, savePath, engine, engineVer sql.NullString
 	var errCode, errMsg, fixHint sql.NullString
-	var routePath, convertTo, proxy, summary, mediaURL, mediaHost, exitUsed sql.NullString
+	var routePath, convertTo, proxy, summary, mediaURL, mediaHost, exitUsed, externalRef sql.NullString
 	var expectedSize, scheduledAt, startedAt, finishedAt sql.NullInt64
 	var resumeFlag, cancelFlag int64 // INTEGER 列经 int64 中转（database/sql 不支持直扫 bool）
 	err := row.Scan(&t.ID, &parentID, &t.Kind, &t.Source, &sourceRef, &platform, &t.URL, &title, &thumb,
@@ -150,7 +150,7 @@ func scanTask(row *sql.Row) (*Task, error) {
 		&resumeFlag, &engine, &engineVer, &t.ConfigVersion, &t.Attempt, &t.MaxAttempts,
 		&errCode, &errMsg, &fixHint, &cancelFlag, &routePath, &scheduledAt,
 		&t.CreatedAt, &t.UpdatedAt, &startedAt, &finishedAt, &t.Priority, &convertTo, &proxy, &summary,
-		&mediaURL, &mediaHost, &exitUsed, &t.PlaylistItems)
+		&mediaURL, &mediaHost, &exitUsed, &t.PlaylistItems, &externalRef)
 	if err != nil {
 		return nil, err
 	}
@@ -163,6 +163,7 @@ func scanTask(row *sql.Row) (*Task, error) {
 	t.MediaURL = mediaURL.String
 	t.MediaHost = mediaHost.String
 	t.ExitUsed = exitUsed.String
+	t.ExternalRef = externalRef.String
 	t.ErrorCode = errCode.String
 	t.ErrorMessage = errMsg.String
 	t.FixHint = fixHint.String
@@ -272,7 +273,7 @@ func scanTaskRows(rows *sql.Rows) (*Task, error) {
 	var t Task
 	var parentID, sourceRef, platform, title, thumb, waitReason, quality, savePath, engine, engineVer sql.NullString
 	var errCode, errMsg, fixHint sql.NullString
-	var routePath, convertTo, proxy, summary, mediaURL, mediaHost, exitUsed sql.NullString
+	var routePath, convertTo, proxy, summary, mediaURL, mediaHost, exitUsed, externalRef sql.NullString
 	var expectedSize, scheduledAt, startedAt, finishedAt sql.NullInt64
 	var resumeFlag, cancelFlag int64 // INTEGER 列经 int64 中转（database/sql 不支持直扫 bool）
 	err := rows.Scan(&t.ID, &parentID, &t.Kind, &t.Source, &sourceRef, &platform, &t.URL, &title, &thumb,
@@ -280,7 +281,7 @@ func scanTaskRows(rows *sql.Rows) (*Task, error) {
 		&resumeFlag, &engine, &engineVer, &t.ConfigVersion, &t.Attempt, &t.MaxAttempts,
 		&errCode, &errMsg, &fixHint, &cancelFlag, &routePath, &scheduledAt,
 		&t.CreatedAt, &t.UpdatedAt, &startedAt, &finishedAt, &t.Priority, &convertTo, &proxy, &summary,
-		&mediaURL, &mediaHost, &exitUsed, &t.PlaylistItems)
+		&mediaURL, &mediaHost, &exitUsed, &t.PlaylistItems, &externalRef)
 	if err != nil {
 		return nil, err
 	}
@@ -293,6 +294,7 @@ func scanTaskRows(rows *sql.Rows) (*Task, error) {
 	t.MediaURL = mediaURL.String
 	t.MediaHost = mediaHost.String
 	t.ExitUsed = exitUsed.String
+	t.ExternalRef = externalRef.String
 	t.ErrorCode = errCode.String
 	t.ErrorMessage = errMsg.String
 	t.FixHint = fixHint.String
@@ -388,7 +390,8 @@ func (s *Store) UpdateTaskFields(id string, fields map[string]any, fromStatus st
 		"exit_used":      true,                     // 本轮实际使用的出口（与 proxy 分开：配置 ≠ 实况）
 		"playlist_items": true,                     // 合集/频道要下多少条（0=全部）
 		"media_url":      true, "media_host": true, // 媒体直链与域名（排查用）
-		"summary": true, // AI 智能总结
+		"summary":      true, // AI 智能总结
+		"external_ref": true, // 外部通道引用（重启重挂轮询）
 	}
 	keys := make([]string, 0, len(fields))
 	for k := range fields {

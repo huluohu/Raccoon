@@ -41,8 +41,9 @@ type Task struct {
 	ErrorMessage    string  `json:"error_message,omitempty"`
 	FixHint         string  `json:"fix_hint,omitempty"` // JSON：{action,label}
 	CancelRequested bool    `json:"cancel_requested"`
-	RoutePath       string  `json:"route_path,omitempty"` // 存储策略「走了哪条路」（docs/01 §3.4）
-	Priority        int     `json:"priority"`             // 领取顺序权重：>0 插队（waiting 队列 priority DESC, created_at ASC）
+	ExternalRef     string  `json:"external_ref,omitempty"` // 外部通道引用（qB hash/115 离线 ID/aMule hash），重启后凭它重挂轮询
+	RoutePath       string  `json:"route_path,omitempty"`   // 存储策略「走了哪条路」（docs/01 §3.4）
+	Priority        int     `json:"priority"`               // 领取顺序权重：>0 插队（waiting 队列 priority DESC, created_at ASC）
 	ScheduledAt     *int64  `json:"scheduled_at,omitempty"`
 	ChildTotal      int     `json:"child_total,omitempty"`  // 仅父任务：子任务数
 	ChildFailed     int     `json:"child_failed,omitempty"` // 仅父任务：失败子任务数

@@ -3,8 +3,8 @@ package task
 // worker_probe_test.go：产物校验（ffprobe）与孤儿文件清理的接入验证。
 //
 // 锁死的不变式：
-//   1) 下载失败后，本次下载新产生的 .part / .ytdl 临时文件必须被清理，
-//      且不能误删下载开始前就存在的文件；
+//   1) 下载失败/中断后 .part / .ytdl 必须保留供续传；仅用户主动取消
+//      时清理本次新增的临时文件，且不能误删下载开始前就存在的文件；
 //   2) ffprobe 校验只记 warn 事件，不把任务打成 failed（任务仍是 done）。
 
 import (
@@ -44,7 +44,7 @@ func newProbeWorker(t *testing.T) (*Worker, *Manager, string) {
 	return &Worker{mgr: m}, m, dir
 }
 
-// TestWorker_下载失败清理孤儿文件 下载失败后 .part / .ytdl 必须被清掉。
+// TestWorker_下载失败保留part供续传 失败进重试等待时 .part 必须留着。
 func TestWorker_下载失败清理孤儿文件(t *testing.T) {
 	w, m, dataDir := newProbeWorker(t)
 	task := newDownloadTask(t, m)
@@ -68,10 +68,10 @@ func TestWorker_下载失败清理孤儿文件(t *testing.T) {
 		t.Fatalf("前置：NET_TIMEOUT 应进入重试等待，得到 %s", cur.Status)
 	}
 
-	// 本次新增的孤儿文件必须被清理
+	// 本次新增的 .part/.ytdl 必须保留，重试时靠它续传
 	for _, name := range []string{"video.mp4.part", "video.mp4.ytdl"} {
-		if _, err := os.Stat(filepath.Join(saveDir, name)); err == nil {
-			t.Fatalf("孤儿文件 %s 应已被清理", name)
+		if _, err := os.Stat(filepath.Join(saveDir, name)); err != nil {
+			t.Fatalf("续传文件 %s 应保留，实际缺失", name)
 		}
 	}
 	// 下载前就存在的文件不该被删
@@ -80,10 +80,11 @@ func TestWorker_下载失败清理孤儿文件(t *testing.T) {
 	}
 }
 
-// TestWorker_孤儿清理写事件 清理动作要留痕，不能静默删除。
+// TestWorker_孤儿清理写事件 用户取消时清理动作要留痕，不能静默删除。
 func TestWorker_孤儿清理写事件(t *testing.T) {
 	w, m, dataDir := newProbeWorker(t)
 	task := newDownloadTask(t, m)
+	_ = m.st.UpdateTaskFields(task.ID, map[string]any{"cancel_requested": true}, "")
 	saveDir := filepath.Join(dataDir, "downloads", "test")
 	w.eng = &orphanEngine{saveDir: saveDir}
 
