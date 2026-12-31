@@ -468,6 +468,7 @@ export interface Subscription {
   last_item_id?: string
   next_check_at: number
   error_note?: string
+  fail_count?: number
   created_at: number
   updated_at: number
   item_counts: SubCounts

@@ -19,6 +19,16 @@ import (
 	"github.com/huluohu/raccoon/internal/task"
 )
 
+const (
+	// maxConcurrentChecks 同时检查的订阅上限。此前到期订阅全部并发起
+	// yt-dlp 解析，20 个源同一分钟到期就 20 个进程齐跑，抢带宽抢 CPU，
+	// 还容易被平台限流。排队等槽位，不丢检查。
+	maxConcurrentChecks = 4
+	// checkTimeout 单次检查上限。discover 无超时时一个挂死的解析
+	// 能把该订阅的单飞锁永久占住，之后再也查不了。
+	checkTimeout = 3 * time.Minute
+)
+
 // Service 订阅服务。
 type Service struct {
 	st  *store.Store
@@ -29,11 +39,13 @@ type Service struct {
 
 	mu       sync.Mutex
 	checking map[string]bool // 订阅 ID → 检查中（单飞，docs/04 §4）
+	sem      chan struct{}   // 并发检查槽位
 }
 
 // New 构造订阅服务。
 func New(st *store.Store, cfg *config.Config, eng *engine.Set, mgr *task.Manager, logger *logx.Logger) *Service {
-	return &Service{st: st, cfg: cfg, eng: eng, mgr: mgr, log: logger, checking: map[string]bool{}}
+	return &Service{st: st, cfg: cfg, eng: eng, mgr: mgr, log: logger,
+		checking: map[string]bool{}, sem: make(chan struct{}, maxConcurrentChecks)}
 }
 
 // Start 启动周期检查循环（每分钟扫一次到期的订阅）。
@@ -69,7 +81,15 @@ func (s *Service) checkDue(ctx context.Context) {
 					s.log.Error("订阅检查 panic 已恢复", map[string]any{"sub_id": sub.ID, "panic": fmt.Sprint(rec)})
 				}
 			}()
-			_, _ = s.CheckOne(ctx, sub)
+			select {
+			case s.sem <- struct{}{}:
+				defer func() { <-s.sem }()
+			case <-ctx.Done():
+				return
+			}
+			cctx, cancel := context.WithTimeout(ctx, checkTimeout)
+			defer cancel()
+			_, _ = s.CheckOne(cctx, sub)
 		}(sub)
 	}
 }
@@ -91,50 +111,140 @@ func (s *Service) CheckOne(ctx context.Context, sub *store.Subscription) (int, e
 
 	items, err := s.discover(ctx, sub)
 	if err != nil {
-		next := time.Now().Add(time.Duration(s.intervalOf(sub)) * time.Minute).UnixMilli()
-		_ = s.st.MarkSubscriptionChecked(sub.ID, sub.LastItemID, err.Error(), next)
+		s.markFailed(sub, err)
 		return 0, err
 	}
-
-	queued := 0
-	var lastItemID string
+	// 同轮去重：来源列表里同一条出现两次只处理一次。
+	seen := map[string]bool{}
+	uniq := items[:0]
 	for _, it := range items {
-		lastItemID = it.ItemID
-		// 防重复：已记录过就跳过（跨重启有效，docs/01 §3.2）。
-		has, _ := s.st.HasSubscriptionItem(sub.ID, it.ItemID)
-		if has {
+		if seen[it.ItemID] {
 			continue
 		}
-		if sub.Mode == "new_only" && sub.LastItemID != "" && it.ItemID == sub.LastItemID {
-			continue
+		seen[it.ItemID] = true
+		uniq = append(uniq, it)
+	}
+	items = uniq
+	lastItemID := ""
+	if len(items) > 0 {
+		lastItemID = items[len(items)-1].ItemID
+	}
+
+	// new_only 首次成功检查只建基线：存量全部记 skipped 不入队，
+	// 之后出现的新条目才下载。此前首检把整个存量全量入队，
+	// 与 backfill 没有区别，用户订阅一个 UP 主就被历史投稿淹没。
+	if sub.Mode == "new_only" && sub.LastCheckedAt == nil {
+		claims := make([]store.SubItemClaim, 0, len(items))
+		results := make([]store.SubItemResult, 0, len(items))
+		for _, it := range items {
+			claims = append(claims, store.SubItemClaim{ItemID: it.ItemID, Title: it.Title})
+			results = append(results, store.SubItemResult{ItemID: it.ItemID, Status: "skipped"})
 		}
-		// 入队（走统一任务系统）。
+		if err := s.st.ClaimSubscriptionItems(sub.ID, claims); err != nil {
+			s.markFailed(sub, err)
+			return 0, err
+		}
+		if err := s.st.UpdateSubscriptionItemResults(sub.ID, results); err != nil {
+			s.markFailed(sub, err)
+			return 0, err
+		}
+		next := time.Now().Add(time.Duration(s.intervalOf(sub)) * time.Minute).UnixMilli()
+		_ = s.st.MarkSubscriptionChecked(sub.ID, lastItemID, "", next)
+		s.log.Info("订阅基线已建立", map[string]any{"sub_id": sub.ID, "baseline": len(items)})
+		return 0, nil
+	}
+
+	// 批量查已记录状态（此前每条一条 Has 查询且错误被吞，DB 出错就重复入队）。
+	ids := make([]string, 0, len(items))
+	for _, it := range items {
+		ids = append(ids, it.ItemID)
+	}
+	existing, err := s.st.SubscriptionItemStatuses(sub.ID, ids)
+	if err != nil {
+		s.markFailed(sub, err)
+		return 0, err
+	}
+	// 待入队 = 未记录的 + 上轮 failed/pending 的（提交失败/崩在半路可重试，
+	// 此前 failed 被永久挡住，一次失败永远漏检）。
+	var todo []DiscoveredItem
+	for _, it := range items {
+		st, ok := existing[it.ItemID]
+		if !ok || st == "failed" || st == "pending" {
+			todo = append(todo, it)
+		}
+	}
+	queued := 0
+	if len(todo) > 0 {
+		// 先认领落库再入队：进程死在入队与记录之间也不会重复下载。
+		claims := make([]store.SubItemClaim, 0, len(todo))
+		for _, it := range todo {
+			claims = append(claims, store.SubItemClaim{ItemID: it.ItemID, Title: it.Title})
+		}
+		if err := s.st.ClaimSubscriptionItems(sub.ID, claims); err != nil {
+			s.markFailed(sub, err)
+			return 0, err
+		}
 		quality := sub.Quality
 		if quality == "" {
 			quality = s.cfg.GetString("download.default_quality")
 		}
-		results, err := s.mgr.Submit([]task.SubmitItem{{URL: it.URL, Quality: quality}}, task.SourceSubscription, sub.ID)
-		if err != nil {
-			_, _ = s.st.UpsertSubscriptionItem(sub.ID, it.ItemID, it.Title, "", "failed")
-			continue
+		submitItems := make([]task.SubmitItem, 0, len(todo))
+		for _, it := range todo {
+			submitItems = append(submitItems, task.SubmitItem{URL: it.URL, Quality: quality})
 		}
-		taskID := ""
-		if len(results) > 0 && results[0].Task != nil {
-			taskID = results[0].Task.ID
-			queued++
-		} else if len(results) > 0 && results[0].ExistingID != "" {
-			taskID = results[0].ExistingID
+		results, submitErr := s.mgr.Submit(submitItems, task.SourceSubscription, sub.ID)
+		updates := make([]store.SubItemResult, 0, len(todo))
+		for i, it := range todo {
+			status, taskID := "failed", ""
+			if i < len(results) {
+				switch {
+				case results[i].Task != nil:
+					taskID, status = results[i].Task.ID, "queued"
+					queued++
+				case results[i].ExistingID != "":
+					taskID, status = results[i].ExistingID, "queued"
+				default:
+					status = "skipped"
+				}
+			}
+			updates = append(updates, store.SubItemResult{ItemID: it.ItemID, TaskID: taskID, Status: status})
 		}
-		status := "queued"
-		if taskID == "" {
-			status = "skipped"
+		if err := s.st.UpdateSubscriptionItemResults(sub.ID, updates); err != nil {
+			s.markFailed(sub, err)
+			return queued, err
 		}
-		_, _ = s.st.UpsertSubscriptionItem(sub.ID, it.ItemID, it.Title, taskID, status)
+		if submitErr != nil {
+			// 已入队的照常计数，未入队的已标 failed 下轮重试；整轮按失败退避。
+			s.markFailed(sub, submitErr)
+			return queued, submitErr
+		}
 	}
 	next := time.Now().Add(time.Duration(s.intervalOf(sub)) * time.Minute).UnixMilli()
 	_ = s.st.MarkSubscriptionChecked(sub.ID, lastItemID, "", next)
 	s.log.Info("订阅检查完成", map[string]any{"sub_id": sub.ID, "discovered": len(items), "queued": queued})
 	return queued, nil
+}
+
+// markFailed 记录失败并按连续失败次数指数退避下次检查。
+func (s *Service) markFailed(sub *store.Subscription, err error) {
+	next := time.Now().Add(backoffDuration(s.intervalOf(sub), sub.FailCount+1)).UnixMilli()
+	if _, e := s.st.MarkSubscriptionCheckFailed(sub.ID, err.Error(), next); e != nil {
+		s.log.Error("订阅失败状态落库失败", map[string]any{"sub_id": sub.ID, "err": e.Error()})
+	}
+}
+
+// backoffDuration 失败退避：interval × 2^min(failCount,4)，上限 16 倍。
+// 单源长期故障（平台改版/凭据失效）不再每轮全速打解析，
+// 恢复后一次成功即清零回到正常间隔。
+func backoffDuration(intervalMin, failCount int) time.Duration {
+	shift := failCount
+	if shift > 4 {
+		shift = 4
+	}
+	if shift < 0 {
+		shift = 0
+	}
+	return time.Duration(intervalMin<<shift) * time.Minute
 }
 
 // ErrChecking 检查进行中（单飞）。
@@ -169,7 +279,12 @@ func (s *Service) discover(ctx context.Context, sub *store.Subscription) ([]Disc
 		if e.URL == "" {
 			continue
 		}
-		out = append(out, DiscoveredItem{ItemID: e.ID, Title: e.Title, URL: e.URL})
+		id := e.ID
+		if id == "" {
+			// 无 ID 的条目用 URL 作去重键，否则全部挤在空 ID 上互相误判已下载。
+			id = e.URL
+		}
+		out = append(out, DiscoveredItem{ItemID: id, Title: e.Title, URL: e.URL})
 	}
 	if sub.Mode == "range" && sub.RangeFrom != nil && sub.RangeTo != nil {
 		from, to := int(*sub.RangeFrom), int(*sub.RangeTo)
