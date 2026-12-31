@@ -3,20 +3,22 @@ package server
 // live_handler.go：直播源路由（docs/04 §2.7）。
 //
 // 支持平台清单以实测为准（docs/01 §3.3：平台不在实测清单 → 不允许添加并说明）。
-// 当前仅 B 站（经 yt-dlp 探测开播状态）进入实测清单。
+// B 站走 yt-dlp；斗鱼/虎牙自研取流（2026-12-31 真实直播间实测录制通过）。
 
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/huluohu/raccoon/internal/httpx"
+	"github.com/huluohu/raccoon/internal/resolve"
 	"github.com/huluohu/raccoon/internal/store"
 	"github.com/huluohu/raccoon/internal/task"
 )
 
 // supportedLivePlatforms 实测通过的直播平台清单（新增平台须先实测再加入）。
-var supportedLivePlatforms = []string{"bilibili"}
+var supportedLivePlatforms = []string{"bilibili", "douyu", "huya"}
 
 // setupLive 注册直播路由。
 func (s *Server) setupLive() {
@@ -178,7 +180,11 @@ func (s *Server) handleLiveRecord(w http.ResponseWriter, r *http.Request) error 
 	if err := s.tasks.Engines().YTDLP.Available(); err != nil {
 		return &httpx.Error{HTTP: http.StatusServiceUnavailable, Code: httpx.CodeNoEngine, Message: err.Error()}
 	}
-	results, err := s.tasks.Submit([]task.SubmitItem{{URL: ls.RoomURL, Quality: ls.Quality}}, task.SourceLive, ls.ID)
+	quality := ls.Quality
+	if quality == "" {
+		quality = "1080p" // 直播默认上限，用户在源上改 best 才录原画
+	}
+	results, err := s.tasks.Submit([]task.SubmitItem{{URL: ls.RoomURL, Quality: quality}}, task.SourceLive, ls.ID)
 	if err != nil {
 		return httpx.Internal("录制任务创建失败")
 	}
@@ -195,12 +201,20 @@ func (s *Server) handleLiveRecord(w http.ResponseWriter, r *http.Request) error 
 }
 
 // roomIDFromURL 从房间 URL 提取房间号。
-func roomIDFromURL(url string) string {
-	u := strings.TrimRight(url, "/")
-	if i := strings.LastIndex(u, "/"); i >= 0 && i < len(u)-1 {
-		return u[i+1:]
+func roomIDFromURL(raw string) string {
+	// 斗鱼/虎牙走平台解析（query/fragment 不污染房间号）；其余取路径末段。
+	if _, roomID, ok := resolve.IsLivePlatformURL(raw); ok {
+		return roomID
 	}
-	return u
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return strings.TrimRight(raw, "/")
+	}
+	parts := strings.FieldsFunc(u.Path, func(r rune) bool { return r == '/' })
+	if len(parts) > 0 {
+		return parts[len(parts)-1]
+	}
+	return raw
 }
 
 func containsStr(list []string, s string) bool {

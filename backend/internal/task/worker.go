@@ -167,6 +167,8 @@ func (w *Worker) Run(ctx context.Context, t *store.Task) {
 		// NFO 伴随文件（download.write_nfo）：先落 .info.json 底档，
 		// post 阶段据此在视频旁生成同名 .nfo。
 		WriteInfoJSON: w.mgr.cfg.GetBool("download.write_nfo"),
+		Quality:       t.Quality,
+		SegmentSec:    w.liveSegmentSec(t),
 	}
 	// 存网页选项：提交时显式开关优先，截图缺省跟设置项（默认关）。
 	taskOpts := parseTaskOptions(t.Options)
@@ -828,6 +830,23 @@ func (w *Worker) saveDirFor(t *store.Task, platform string) string {
 		return filepath.Join(base, p)
 	}
 	return filepath.Join(root, base, p)
+}
+
+// liveSegmentSec 直播录制分段时长：直播源的 segment_min 优先，
+// 其次全局 live.segment_min；非直播任务返回 0（不分段）。
+func (w *Worker) liveSegmentSec(t *store.Task) int {
+	if t.Source != SourceLive {
+		return 0
+	}
+	if t.SourceRef != "" {
+		if ls, err := w.mgr.st.GetLiveSource(t.SourceRef); err == nil && ls.SegmentMin > 0 {
+			return ls.SegmentMin * 60
+		}
+	}
+	if m := w.mgr.cfg.GetInt("live.segment_min"); m > 0 {
+		return m * 60
+	}
+	return 3600
 }
 
 // formatSelector 任务质量 → yt-dlp 表达式（引擎内实现一致口径，此处仅透传）。
