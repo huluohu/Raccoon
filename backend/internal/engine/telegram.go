@@ -10,14 +10,36 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/huluohu/raccoon/internal/resolve"
 )
 
+// TelegramUserFallback 登录态 MTProto 回退下载（internal/tguser 实现，
+// server 注入；nil = 未装配，只走公开页）。
+type TelegramUserFallback interface {
+	LoggedIn() bool
+	DownloadPost(ctx context.Context, channel string, postID int, destDir string,
+		nameFor func(title string, index int, ext string) string,
+		progress func(downloaded int64)) ([]TelegramPostFile, error)
+}
+
+// TelegramPostFile 回退下载产物（与 tguser.PostMedia 同形，避免 engine 反向依赖）。
+type TelegramPostFile struct {
+	Path  string
+	Size  int64
+	Title string
+}
+
 // TelegramEngine Telegram 频道帖子引擎。
 type TelegramEngine struct {
-	ytdlp *YTDLP // 复用直链下载与进度解析能力
+	ytdlp    *YTDLP // 复用直链下载与进度解析能力
+	fallback TelegramUserFallback
 }
+
+// SetFallback 注入登录态回退下载器（server 装配时调用）。
+func (t *TelegramEngine) SetFallback(f TelegramUserFallback) { t.fallback = f }
 
 // NewTelegramEngine 构造 Telegram 引擎。
 func NewTelegramEngine(ytdlp *YTDLP) *TelegramEngine {
@@ -44,6 +66,11 @@ func (t *TelegramEngine) Download(ctx context.Context, rawURL string, opts Downl
 	}
 	res, err := resolve.ResolveTelegram(ctx, rawURL, proxyClient(opts.HTTPProxy))
 	if err != nil {
+		// 公开页拿不到（频道被网页端封禁展示/私有等）：已扫码登录则
+		// 自动改走 MTProto 登录会话；未登录给明确引导，不再只报封禁。
+		if fbErr := t.downloadViaLogin(ctx, rawURL, opts, onProgress); fbErr != nil {
+			return fbErr.files, fbErr.err
+		}
 		return nil, telegramEngineErr(err)
 	}
 	media := res.MediaURLs
@@ -100,4 +127,52 @@ func telegramEngineErr(err error) error {
 	default:
 		return &EngineError{Code: "ENGINE_ERROR", Message: errText(err)}
 	}
+}
+
+type fallbackResult struct {
+	files []DownloadedFile
+	err   error
+}
+
+// downloadViaLogin 公开页失败后的登录态回退。返回 nil 表示不适用回退
+// （未装配/链接形态不对），调用方报原始公开页错误。
+func (t *TelegramEngine) downloadViaLogin(ctx context.Context, rawURL string, opts DownloadOpts, onProgress func(Progress)) *fallbackResult {
+	if t.fallback == nil {
+		return nil
+	}
+	channel, postIDStr, ok := resolve.TelegramPostParts(rawURL)
+	if !ok {
+		return nil
+	}
+	if !t.fallback.LoggedIn() {
+		return &fallbackResult{err: &EngineError{
+			Code:    "NOT_SUPPORTED",
+			Message: "Telegram 网页端不展示该频道帖子，公开页无法解析媒体；请到「连接」页扫码登录 Telegram 账号后重试，登录态可下载这类帖子",
+		}}
+	}
+	postID, err := strconv.Atoi(postIDStr)
+	if err != nil {
+		return nil
+	}
+	nameFor := func(title string, index int, ext string) string {
+		id := channel + "_" + postIDStr
+		if index > 0 {
+			id = fmt.Sprintf("%s_%d", id, index+1)
+		}
+		return strings.Replace(directNameTmpl(title, id), ".%(ext)s", ext, 1)
+	}
+	progress := func(downloaded int64) {
+		if onProgress != nil {
+			onProgress(Progress{Percent: -1, Downloaded: downloaded})
+		}
+	}
+	got, err := t.fallback.DownloadPost(ctx, channel, postID, opts.SaveDir, nameFor, progress)
+	if err != nil {
+		return &fallbackResult{err: &EngineError{Code: "NOT_SUPPORTED", Message: err.Error()}}
+	}
+	files := make([]DownloadedFile, 0, len(got))
+	for _, f := range got {
+		files = append(files, DownloadedFile{Path: f.Path, Size: f.Size})
+	}
+	return &fallbackResult{files: files}
 }

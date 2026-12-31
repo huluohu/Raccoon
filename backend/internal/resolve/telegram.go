@@ -46,12 +46,12 @@ func IsTelegramURL(rawURL string) bool {
 	if host != "t.me" && host != "telegram.me" && host != "telegram.dog" {
 		return false
 	}
-	_, _, ok := telegramPostParts(rawURL)
+	_, _, ok := TelegramPostParts(rawURL)
 	return ok
 }
 
-// telegramPostParts 提取频道名与帖子 ID。
-func telegramPostParts(rawURL string) (channel, postID string, ok bool) {
+// TelegramPostParts 提取频道名与帖子 ID（MTProto 回退下载用）。
+func TelegramPostParts(rawURL string) (channel, postID string, ok bool) {
 	s := strings.TrimSpace(rawURL)
 	if i := strings.IndexAny(s, "?#"); i >= 0 {
 		s = s[:i]
@@ -76,7 +76,7 @@ func telegramPostParts(rawURL string) (channel, postID string, ok bool) {
 // hc 传 nil 用默认客户端。组图/多视频帖 MediaURLs 含全部媒体，
 // MediaURL 为第一个（兼容单媒体消费方）。
 func ResolveTelegram(ctx context.Context, rawURL string, hc *http.Client) (*Resolution, error) {
-	channel, postID, ok := telegramPostParts(rawURL)
+	channel, postID, ok := TelegramPostParts(rawURL)
 	if !ok {
 		return nil, ErrNotTelegram
 	}

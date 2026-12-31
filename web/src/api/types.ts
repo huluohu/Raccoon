@@ -312,6 +312,46 @@ export interface TelegramStatus {
   allowlist: number
 }
 
+/** Telegram 账号登录：已登录账号的公开信息（昵称 / 用户名）。 */
+export interface TelegramUser {
+  id: number
+  name: string
+  username: string
+}
+
+/** Telegram 账号扫码登录会话状态（idle 未开始 / waiting 等扫码 / authorized 已登录 / error 失败）。 */
+export type TelegramUserState = 'idle' | 'waiting' | 'authorized' | 'error'
+
+/** Telegram 账号登录状态（GET /integrations/telegram/user/status）。 */
+export interface TelegramUserStatus {
+  logged_in: boolean
+  state: TelegramUserState
+  user?: TelegramUser
+  error?: string
+}
+
+/**
+ * 扫码登录取码结果（POST /integrations/telegram/user/qrcode/start）。
+ * url 是 tg://login?token=…，token 即登录凭据——只喂给二维码渲染，
+ * 绝不进 console / 日志 / 任何持久化存储。
+ */
+export interface TelegramUserQrStart {
+  url: string
+  expires_in: number
+}
+
+/**
+ * 扫码登录轮询状态（GET /integrations/telegram/user/qrcode/status）。
+ * token 过期后端自动刷新：url 变了前端重渲染二维码（同样不落日志）。
+ */
+export interface TelegramUserQrStatus {
+  state: TelegramUserState
+  url?: string
+  expires_in?: number
+  user?: TelegramUser
+  error?: string
+}
+
 /** ClawBot（微信机器人）通道状态（GET /integrations/clawbot/status）。 */
 export interface ClawBotStatus {
   /** 是否已完成扫码授权（bot_token 在服务端）。 */

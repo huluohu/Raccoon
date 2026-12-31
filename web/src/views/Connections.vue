@@ -10,7 +10,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { api } from '@/api/client'
 import { useToastStore } from '@/stores/toast'
-import type { ClawBotStatus, ConfigItem, Credential, IntegrationChannelStatus, IntegrationStatus, MuseConnectResult, MuseStatus, TelegramStatus } from '@/api/types'
+import type { ClawBotStatus, ConfigItem, Credential, IntegrationChannelStatus, IntegrationStatus, MuseConnectResult, MuseStatus, TelegramStatus, TelegramUserStatus } from '@/api/types'
 import { INTEGRATION_PLATFORMS } from '@/utils/platforms'
 import RButton from '@/components/base/RButton.vue'
 import RInput from '@/components/base/RInput.vue'
@@ -20,6 +20,8 @@ import DetailDrawer from '@/components/base/DetailDrawer.vue'
 import CredentialList from '@/components/conn/CredentialList.vue'
 import QbTestPanel from '@/components/conn/QbTestPanel.vue'
 import TelegramPanel from '@/components/conn/TelegramPanel.vue'
+import TelegramUserPanel from '@/components/conn/TelegramUserPanel.vue'
+import TelegramQrLogin from '@/components/conn/TelegramQrLogin.vue'
 import WeChatPanel from '@/components/conn/WeChatPanel.vue'
 import ClawBotPanel from '@/components/conn/ClawBotPanel.vue'
 import ClawBotQrLogin from '@/components/conn/ClawBotQrLogin.vue'
@@ -89,6 +91,10 @@ const integrationsLoading = ref(true)
 const integrationsErr = ref('')
 /** GET /integrations/telegram/status：真实可用性靠它（enabled + 白名单人数）。 */
 const tgStatus = ref<TelegramStatus | null>(null)
+/** GET /integrations/telegram/user/status：账号扫码登录态（登录态下载受限频道帖子）。 */
+const tgUserStatus = ref<TelegramUserStatus | null>(null)
+/** Telegram 扫码登录弹窗引用（卡片「扫码登录」按钮触发取码开窗）。 */
+const telegramQr = ref<InstanceType<typeof TelegramQrLogin> | null>(null)
 /** GET /integrations/wechat/status：微信公众号 Webhook 状态。 */
 const wechatStatus = ref<{ enabled: boolean; appid?: string; webhook_url?: string } | null>(null)
 /** GET /integrations/clawbot/status：ClawBot 微信机器人通道状态。 */
@@ -161,6 +167,12 @@ async function loadIntegrations() {
     tgStatus.value = null
   }
   try {
+    const res = await api.telegramUserStatus()
+    tgUserStatus.value = res.data
+  } catch {
+    tgUserStatus.value = null
+  }
+  try {
     const res = await api.wechatStatus()
     wechatStatus.value = res
   } catch {
@@ -212,6 +224,23 @@ async function museDisconnect() {
     await loadIntegrations()
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '断开失败')
+  }
+}
+
+/** Telegram 账号扫码登录成功后刷新状态（弹窗已自动关闭）。 */
+async function onTelegramUserAuthorized() {
+  await loadIntegrations()
+  toast.success('Telegram 账号已登录，公开页面下不了的频道帖子也能下了')
+}
+
+/** 退出 Telegram 账号登录（清掉服务端登录态，可随时重新扫码）。 */
+async function telegramUserLogout() {
+  try {
+    await api.telegramUserLogout()
+    toast.success('已退出 Telegram 账号登录')
+    await loadIntegrations()
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '退出登录失败')
   }
 }
 
@@ -474,7 +503,7 @@ onMounted(() => {
       <header class="int-head">
         <div>
           <h2 class="int-title">外部集成</h2>
-          <p class="int-sub">qBittorrent / 115 / Telegram / 微信 / ClawBot / Muse 各通道的连接状态，实时探测，不假装可用</p>
+          <p class="int-sub">qBittorrent / 115 / Telegram（含账号登录）/ 微信 / ClawBot / Muse 各通道的连接状态，实时探测，不假装可用</p>
         </div>
         <RButton size="sm" variant="ghost" :disabled="integrationsLoading" @click="loadIntegrations">
           {{ integrationsLoading ? '刷新中…' : '刷新状态' }}
@@ -514,6 +543,14 @@ onMounted(() => {
           @refresh="loadIntegrations"
           @params="openParams('telegram')"
         />
+        <!-- Telegram 账号登录：扫码登录自己的账号，登录态下公开页下不了的频道帖子 -->
+        <TelegramUserPanel
+          :status="tgUserStatus"
+          :loading="integrationsLoading"
+          @refresh="loadIntegrations"
+          @login="telegramQr?.start()"
+          @logout="telegramUserLogout"
+        />
         <!-- 微信公众号通道：Webhook 状态与参数配置 -->
         <WeChatPanel
           :enabled="wechatStatus?.enabled ?? false"
@@ -546,6 +583,9 @@ onMounted(() => {
 
       <!-- 微信 ClawBot 扫码授权弹窗（服务端持有微信长轮询，这里只轻轮询状态） -->
       <ClawBotQrLogin ref="clawbotQr" @done="onClawbotAuthorized" />
+
+      <!-- Telegram 账号扫码登录弹窗（后端持有登录会话并自动刷新二维码，这里只轻轮询） -->
+      <TelegramQrLogin ref="telegramQr" @done="onTelegramUserAuthorized" />
 
       <!-- 连接 Muse 抽屉：接入地址 + 给 Muse 的一句话 + 一次性令牌 + 连通性自检 -->
       <MuseConnectDrawer

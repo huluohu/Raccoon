@@ -20,6 +20,10 @@ const mocks = vi.hoisted(() => ({
   checkCredential: vi.fn(),
   integrationStatus: vi.fn(),
   telegramStatus: vi.fn(),
+  telegramUserStatus: vi.fn(),
+  telegramUserQrStart: vi.fn(),
+  telegramUserQrStatus: vi.fn(),
+  telegramUserLogout: vi.fn(),
   wechatStatus: vi.fn(),
   clawbotStatus: vi.fn(),
   clawbotLoginStart: vi.fn(),
@@ -113,6 +117,14 @@ beforeEach(() => {
     },
   })
   mocks.telegramStatus.mockReset().mockResolvedValue({ data: { enabled: false, allowlist: 0 } })
+  mocks.telegramUserStatus.mockReset().mockResolvedValue({ data: { logged_in: false, state: 'idle' } })
+  mocks.telegramUserQrStart.mockReset().mockResolvedValue({
+    data: { url: 'tg://login?token=aaa', expires_in: 30 },
+  })
+  mocks.telegramUserQrStatus.mockReset().mockResolvedValue({
+    data: { state: 'waiting', url: 'tg://login?token=aaa', expires_in: 28 },
+  })
+  mocks.telegramUserLogout.mockReset().mockResolvedValue({ data: { logged_in: false } })
   mocks.wechatStatus.mockReset().mockResolvedValue({ enabled: false })
   mocks.clawbotStatus.mockReset().mockResolvedValue({
     data: { authorized: false, running: false, stale: false, allowlist: 0 },
@@ -208,15 +220,16 @@ describe('Connections 视图', () => {
     await flushPromises()
 
     const cards = w.findAll('.int-card')
-    expect(cards.length).toBe(6)
+    expect(cards.length).toBe(7)
     expect(cards[0].attributes('data-state')).toBe('unconfigured')
     expect(cards[0].text()).toContain('未配置')
     expect(cards[0].text()).toContain('点「填写参数」就地配置后启用')
-    // Telegram / WeChat / ClawBot / Muse 没有测试端点：按钮是「刷新状态」而不是「测试连接」
+    // Telegram / Telegram 账号 / WeChat / ClawBot / Muse 没有测试端点：按钮是「刷新状态」而不是「测试连接」
     expect(cards[2].text()).toContain('刷新状态')
     expect(cards[3].text()).toContain('刷新状态')
     expect(cards[4].text()).toContain('刷新状态')
     expect(cards[5].text()).toContain('刷新状态')
+    expect(cards[6].text()).toContain('刷新状态')
   })
 
   // ---- Muse 通道：令牌 + 公网地址两件事都成立才算「已连接」 ----
@@ -225,7 +238,7 @@ describe('Connections 视图', () => {
     const w = mountConn()
     await flushPromises()
 
-    const card = w.findAll('.int-card')[5]
+    const card = w.findAll('.int-card')[6]
     expect(card.attributes('data-state')).toBe('unconfigured')
     expect(card.text()).toContain('未连接')
     expect(card.text()).toContain('先在「设置 → 服务」填好公网地址')
@@ -250,7 +263,7 @@ describe('Connections 视图', () => {
     const w = mountConn()
     await flushPromises()
 
-    const card = w.findAll('.int-card')[5]
+    const card = w.findAll('.int-card')[6]
     expect(card.attributes('data-state')).toBe('ok')
     expect(card.text()).toContain('已连接')
     expect(card.text()).toContain('https://raccoon.example.com:98')
@@ -275,7 +288,7 @@ describe('Connections 视图', () => {
     const w = mountConn()
     await flushPromises()
 
-    const card = w.findAll('.int-card')[5]
+    const card = w.findAll('.int-card')[6]
     expect(card.attributes('data-state')).toBe('bad')
     expect(card.text()).toContain('地址不可用')
     expect(card.text()).toContain('Muse 的云端访问不到')
@@ -288,7 +301,7 @@ describe('Connections 视图', () => {
     const w = mountConn()
     await flushPromises()
 
-    const card = w.findAll('.int-card')[5]
+    const card = w.findAll('.int-card')[6]
     expect(card.attributes('data-state')).toBe('bad')
     expect(card.text()).toContain('令牌已失效')
     expect(card.text()).toContain('连接 Muse')
@@ -298,7 +311,7 @@ describe('Connections 视图', () => {
     const w = mountConn()
     await flushPromises()
 
-    await w.findAll('.int-card')[5].findAll('button').find((b: any) => b.text().includes('连接 Muse'))!.trigger('click')
+    await w.findAll('.int-card')[6].findAll('button').find((b: any) => b.text().includes('连接 Muse'))!.trigger('click')
     await flushPromises()
 
     expect(mocks.museConnect).toHaveBeenCalledTimes(1)
@@ -317,7 +330,7 @@ describe('Connections 视图', () => {
     const w = mountConn()
     await flushPromises()
 
-    await w.findAll('.int-card')[5].findAll('button').find((b: any) => b.text().includes('连接 Muse'))!.trigger('click')
+    await w.findAll('.int-card')[6].findAll('button').find((b: any) => b.text().includes('连接 Muse'))!.trigger('click')
     await flushPromises()
 
     expect(mocks.museConnect).toHaveBeenCalled()
@@ -339,7 +352,7 @@ describe('Connections 视图', () => {
     const w = mountConn()
     await flushPromises()
 
-    await w.findAll('.int-card')[5].findAll('button').find((b: any) => b.text().includes('断开连接'))!.trigger('click')
+    await w.findAll('.int-card')[6].findAll('button').find((b: any) => b.text().includes('断开连接'))!.trigger('click')
     await flushPromises()
 
     expect(mocks.museDisconnect).toHaveBeenCalledTimes(1)
@@ -352,7 +365,7 @@ describe('Connections 视图', () => {
     const w = mountConn()
     await flushPromises()
 
-    const card = w.findAll('.int-card')[4]
+    const card = w.findAll('.int-card')[5]
     expect(card.attributes('data-state')).toBe('ok')
     expect(card.text()).toContain('运行中')
     expect(card.text()).toContain('白名单 2 人')
@@ -365,7 +378,7 @@ describe('Connections 视图', () => {
     const w = mountConn()
     await flushPromises()
 
-    const card = w.findAll('.int-card')[4]
+    const card = w.findAll('.int-card')[5]
     expect(card.attributes('data-state')).toBe('unconfigured')
     expect(card.text()).toContain('凭据失效')
   })
@@ -396,6 +409,53 @@ describe('Connections 视图', () => {
     expect(tg.attributes('data-state')).toBe('ok')
     expect(tg.text()).toContain('可用')
     expect(tg.text()).toContain('白名单 3 人')
+  })
+
+  it('Telegram 账号未登录：卡片在 Telegram 通道卡之后，说明用途并给扫码入口', async () => {
+    const w = mountConn()
+    await flushPromises()
+
+    const card = w.findAll('.int-card')[3]
+    expect(card.text()).toContain('Telegram 账号登录')
+    expect(card.attributes('data-state')).toBe('unconfigured')
+    expect(card.text()).toContain('未登录')
+    expect(card.text()).toContain('公开页面下不了的频道帖子')
+    expect(card.text()).toContain('扫码登录')
+  })
+
+  it('Telegram 账号已登录：显示昵称/@用户名，点「退出登录」调 logout 并刷新', async () => {
+    mocks.telegramUserStatus.mockResolvedValueOnce({
+      data: { logged_in: true, state: 'authorized', user: { id: 42, name: '小浣熊', username: 'raccoon' } },
+    })
+    const w = mountConn()
+    await flushPromises()
+
+    const card = w.findAll('.int-card')[3]
+    expect(card.attributes('data-state')).toBe('ok')
+    expect(card.text()).toContain('已登录')
+    expect(card.text()).toContain('小浣熊')
+    expect(card.text()).toContain('@raccoon')
+
+    await card.findAll('button').find((b: any) => b.text().includes('退出登录'))!.trigger('click')
+    await flushPromises()
+    expect(mocks.telegramUserLogout).toHaveBeenCalledTimes(1)
+    // 退出后重新拉状态（默认 mock 回到未登录）
+    expect(mocks.telegramUserStatus.mock.calls.length).toBeGreaterThan(1)
+    expect(w.findAll('.int-card')[3].text()).toContain('未登录')
+  })
+
+  it('Telegram 账号登录失败：显示后端文案，可重新扫码', async () => {
+    mocks.telegramUserStatus.mockResolvedValueOnce({
+      data: { logged_in: false, state: 'error', error: '登录会话已失效' },
+    })
+    const w = mountConn()
+    await flushPromises()
+
+    const card = w.findAll('.int-card')[3]
+    expect(card.attributes('data-state')).toBe('bad')
+    expect(card.text()).toContain('登录失败')
+    expect(card.text()).toContain('登录会话已失效')
+    expect(card.text()).toContain('重新扫码')
   })
 
   it('测试 qBittorrent 成功时展示版本号', async () => {

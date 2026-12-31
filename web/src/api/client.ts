@@ -455,6 +455,18 @@ export const api = {
   testQB: () => request<import('./types').IntegrationTestResult>('/integrations/qb/test', { method: 'POST' }),
   testN115: () => request<import('./types').IntegrationTestResult>('/integrations/n115/test', { method: 'POST' }),
   telegramStatus: () => request<{ data: import('./types').TelegramStatus }>('/integrations/telegram/status'),
+  // Telegram 账号扫码登录（登录态下载公开页下不了的频道帖子）。
+  // qrcode 的 url 带登录 token：只渲染二维码，不进 console / 日志。
+  telegramUserStatus: () =>
+    request<{ data: import('./types').TelegramUserStatus }>('/integrations/telegram/user/status'),
+  telegramUserQrStart: () =>
+    request<{ data: import('./types').TelegramUserQrStart }>('/integrations/telegram/user/qrcode/start', {
+      method: 'POST',
+    }),
+  telegramUserQrStatus: () =>
+    request<{ data: import('./types').TelegramUserQrStatus }>('/integrations/telegram/user/qrcode/status'),
+  telegramUserLogout: () =>
+    request<{ data: { logged_in: boolean } }>('/integrations/telegram/user/logout', { method: 'POST' }),
   wechatStatus: () =>
     request<{ enabled: boolean; appid?: string; webhook_url?: string }>('/integrations/wechat/status'),
   clawbotStatus: () => request<{ data: import('./types').ClawBotStatus }>('/integrations/clawbot/status'),

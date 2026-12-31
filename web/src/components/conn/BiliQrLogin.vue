@@ -170,7 +170,7 @@ const phaseText: Record<typeof phase.value, string> = {
 }
 .qr-card {
   width: min(360px, 100%);
-  background: var(--surface-1);
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-card, 14px);
   padding: 18px 18px 16px;

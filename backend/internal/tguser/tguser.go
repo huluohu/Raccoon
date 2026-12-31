@@ -1,0 +1,579 @@
+// Package tguser：Telegram 账号扫码登录 + MTProto 帖子媒体下载。
+//
+// 为什么需要：频道被 Telegram 网页端限制展示（违规封禁/私有）时，
+// embed 公开页拿不到媒体（2026-12-30 实测 pppp1993）；用户在 App 里
+// 能看的帖子，用他自己的登录会话经 MTProto 可拉取。登录走官方 QR
+// 流程（auth.exportLoginToken，tg://login?token=...），用户用
+// Telegram App 扫码确认，本服务不接触手机号/验证码/密码。
+//
+// 会话文件落数据目录 telegram/ 子目录（目录 0700、文件 0600，
+// gotd FileStorage 本身以 0600 写）；二维码 token 与会话内容不进日志。
+package tguser
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gotd/td/session"
+	"github.com/gotd/td/telegram"
+	"github.com/gotd/td/telegram/auth/qrlogin"
+	"github.com/gotd/td/telegram/downloader"
+	"github.com/gotd/td/tg"
+)
+
+// 公开客户端 api_id/api_hash（Telegram Desktop）。自托管工具普遍内置
+// 公开值开箱即用；风险：Telegram 条款上 api_id 应自有，滥用公开值
+// 理论上有被限/封号风险。设置里填自有 telegram.api_id/api_hash
+// （my.telegram.org 申请）即覆盖默认，推荐长期使用自有值。
+const (
+	defaultAPIID   = 2040
+	defaultAPIHash = "b18441a1ff607e10a989891a5462e627"
+)
+
+// State 扫码登录状态机。
+type State string
+
+const (
+	StateIdle       State = "idle"
+	StateWaiting    State = "waiting"    // 二维码已生成，等扫码确认
+	StateAuthorized State = "authorized" // 已登录
+	StateError      State = "error"
+)
+
+// User 已登录账号（展示用）。
+type User struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Username string `json:"username,omitempty"`
+}
+
+// Status 对外状态快照（不含任何 token/会话内容）。
+type Status struct {
+	LoggedIn  bool   `json:"logged_in"`
+	State     State  `json:"state"`
+	User      *User  `json:"user,omitempty"`
+	QRURL     string `json:"url,omitempty"` // 仅 waiting 时给前端渲染二维码
+	ExpiresIn int    `json:"expires_in,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// CredsFunc 返回用户自填 api_id/api_hash（0/"" = 用内置公开值）。
+type CredsFunc func() (apiID int, apiHash string)
+
+// Manager 持有会话路径与扫码登录状态。并发安全。
+type Manager struct {
+	dir   string // <dataDir>/telegram
+	creds CredsFunc
+
+	mu       sync.Mutex
+	state    State
+	qrURL    string
+	qrExpiry time.Time
+	user     *User
+	errText  string
+	cancel   context.CancelFunc // 进行中的扫码流程取消句柄
+}
+
+// New 构造；dataDir 为数据根目录。已存在会话时恢复已登录展示状态。
+func New(dataDir string, creds CredsFunc) *Manager {
+	m := &Manager{dir: filepath.Join(dataDir, "telegram"), creds: creds, state: StateIdle}
+	if u, err := m.loadAccount(); err == nil && u != nil && m.hasSession() {
+		m.user = u
+		m.state = StateAuthorized
+	}
+	return m
+}
+
+func (m *Manager) sessionPath() string { return filepath.Join(m.dir, "session.json") }
+func (m *Manager) accountPath() string { return filepath.Join(m.dir, "account.json") }
+
+func (m *Manager) hasSession() bool {
+	st, err := os.Stat(m.sessionPath())
+	return err == nil && st.Size() > 0
+}
+
+// LoggedIn 是否已有可用会话（下载回退判定用）。
+func (m *Manager) LoggedIn() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.state == StateAuthorized && m.hasSession()
+}
+
+func (m *Manager) apiCreds() (int, string) {
+	if m.creds != nil {
+		if id, hash := m.creds(); id > 0 && strings.TrimSpace(hash) != "" {
+			return id, strings.TrimSpace(hash)
+		}
+	}
+	return defaultAPIID, defaultAPIHash
+}
+
+func (m *Manager) newClient(dispatcher telegram.UpdateHandler) *telegram.Client {
+	id, hash := m.apiCreds()
+	opts := telegram.Options{
+		SessionStorage: &session.FileStorage{Path: m.sessionPath()},
+	}
+	if dispatcher != nil {
+		opts.UpdateHandler = dispatcher
+	}
+	return telegram.NewClient(id, hash, opts)
+}
+
+func (m *Manager) ensureDir() error {
+	if err := os.MkdirAll(m.dir, 0o700); err != nil {
+		return err
+	}
+	return os.Chmod(m.dir, 0o700)
+}
+
+// Status 当前状态快照。
+func (m *Manager) Status() Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := Status{State: m.state, User: m.user, Error: m.errText}
+	st.LoggedIn = m.state == StateAuthorized && m.hasSession()
+	if m.state == StateWaiting && m.qrURL != "" {
+		st.QRURL = m.qrURL
+		if d := time.Until(m.qrExpiry); d > 0 {
+			st.ExpiresIn = int(d.Seconds())
+		}
+	}
+	return st
+}
+
+// StartQR 启动扫码登录流程（异步）：生成二维码 → 等扫码 → 落会话。
+// token 过期自动刷新二维码，直到成功/出错/5 分钟超时。
+func (m *Manager) StartQR() error {
+	m.mu.Lock()
+	if m.state == StateWaiting {
+		m.mu.Unlock()
+		return nil // 已在等扫码，前端轮询拿当前二维码即可
+	}
+	if err := m.ensureDir(); err != nil {
+		m.mu.Unlock()
+		return fmt.Errorf("创建会话目录失败: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	m.cancel = cancel
+	m.state = StateWaiting
+	m.qrURL = ""
+	m.errText = ""
+	m.mu.Unlock()
+	go m.runQR(ctx)
+	return nil
+}
+
+func (m *Manager) runQR(ctx context.Context) {
+	dispatcher := tg.NewUpdateDispatcher()
+	loggedIn := qrlogin.OnLoginToken(dispatcher)
+	client := m.newClient(dispatcher)
+	err := client.Run(ctx, func(ctx context.Context) error {
+		for {
+			token, err := client.QR().Export(ctx)
+			if err != nil {
+				return fmt.Errorf("生成登录二维码失败: %w", err)
+			}
+			m.mu.Lock()
+			m.qrURL = token.URL()
+			m.qrExpiry = token.Expires()
+			m.mu.Unlock()
+			wait := time.Until(token.Expires())
+			if wait <= 0 {
+				wait = 30 * time.Second
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(wait):
+				continue // token 过期，刷新二维码
+			case <-loggedIn:
+			}
+			if _, err := client.QR().Import(ctx); err != nil {
+				return fmt.Errorf("确认扫码登录失败: %w", err)
+			}
+			self, err := client.Self(ctx)
+			if err != nil {
+				return fmt.Errorf("读取已登录账号失败: %w", err)
+			}
+			u := userFromTG(self)
+			if err := m.saveAccount(u); err != nil {
+				return err
+			}
+			m.mu.Lock()
+			m.user = u
+			m.state = StateAuthorized
+			m.qrURL = ""
+			m.errText = ""
+			m.mu.Unlock()
+			return nil
+		}
+	})
+	if err != nil {
+		m.mu.Lock()
+		if m.state == StateWaiting {
+			m.state = StateError
+			m.qrURL = ""
+			if errors.Is(err, context.DeadlineExceeded) {
+				m.errText = "扫码超时，请重新生成二维码"
+			} else {
+				m.errText = err.Error()
+			}
+		}
+		m.mu.Unlock()
+	}
+}
+
+func userFromTG(u *tg.User) *User {
+	name := strings.TrimSpace(u.FirstName + " " + u.LastName)
+	if name == "" {
+		name = u.Username
+	}
+	return &User{ID: u.ID, Name: name, Username: u.Username}
+}
+
+func (m *Manager) saveAccount(u *User) error {
+	if err := m.ensureDir(); err != nil {
+		return err
+	}
+	b, err := json.Marshal(u)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(m.accountPath(), b, 0o600)
+}
+
+func (m *Manager) loadAccount() (*User, error) {
+	b, err := os.ReadFile(m.accountPath())
+	if err != nil {
+		return nil, err
+	}
+	var u User
+	if err := json.Unmarshal(b, &u); err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+// Logout 退出登录：尽量通知服务端注销会话，再删本地会话文件。
+func (m *Manager) Logout(ctx context.Context) error {
+	m.mu.Lock()
+	if m.cancel != nil {
+		m.cancel()
+		m.cancel = nil
+	}
+	had := m.hasSession()
+	m.state = StateIdle
+	m.user = nil
+	m.qrURL = ""
+	m.errText = ""
+	m.mu.Unlock()
+	if had {
+		client := m.newClient(nil)
+		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		_ = client.Run(cctx, func(ctx context.Context) error {
+			_, err := client.API().AuthLogOut(ctx)
+			return err
+		})
+		cancel()
+	}
+	_ = os.Remove(m.sessionPath())
+	_ = os.Remove(m.accountPath())
+	return nil
+}
+
+// ErrNotLoggedIn 未扫码登录（错误文案引导去设置扫码）。
+var ErrNotLoggedIn = errors.New("尚未扫码登录 Telegram 账号")
+
+// ErrNoForwards 频道禁止保存/转发，不绕过。
+var ErrNoForwards = errors.New("该频道禁止保存/转发内容（noforwards），不予下载")
+
+// PostMedia 一条帖子经 MTProto 拉到的媒体文件（已落盘）。
+type PostMedia struct {
+	Path  string
+	Size  int64
+	Title string
+}
+
+// DownloadPost 用登录会话下载频道帖子媒体（组图全下）到 destDir。
+// nameFor 由调用方按现有命名规则给文件名（不含扩展名时用媒体自带扩展名补齐）。
+// progress 回调已下载字节（可为 nil）。
+func (m *Manager) DownloadPost(ctx context.Context, channel string, postID int, destDir string,
+	nameFor func(title string, index int, ext string) string,
+	progress func(downloaded int64)) ([]PostMedia, error) {
+	if !m.LoggedIn() {
+		return nil, ErrNotLoggedIn
+	}
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return nil, err
+	}
+	client := m.newClient(nil)
+	var out []PostMedia
+	err := client.Run(ctx, func(ctx context.Context) error {
+		api := client.API()
+		resolved, err := api.ContactsResolveUsername(ctx, channel)
+		if err != nil {
+			return fmt.Errorf("解析频道 @%s 失败: %w", channel, err)
+		}
+		var ch *tg.Channel
+		for _, c := range resolved.Chats {
+			if cc, ok := c.(*tg.Channel); ok {
+				ch = cc
+				break
+			}
+		}
+		if ch == nil {
+			return fmt.Errorf("未找到频道 @%s（可能已改名或账号无权访问）", channel)
+		}
+		if ch.Noforwards {
+			return ErrNoForwards
+		}
+		msgs, err := fetchPostMessages(ctx, api, ch, postID)
+		if err != nil {
+			return err
+		}
+		if len(msgs) == 0 {
+			return fmt.Errorf("帖子 %s/%d 不存在或账号无权查看", channel, postID)
+		}
+		dl := downloader.NewDownloader()
+		var downloaded int64
+		for i, msg := range msgs {
+			if msg.Noforwards {
+				return ErrNoForwards
+			}
+			loc, ext, size, ok := mediaLocation(msg)
+			if !ok {
+				continue
+			}
+			title := postTitle(msg, channel, postID)
+			name := nameFor(title, i, ext)
+			path := filepath.Join(destDir, name)
+			w := &countWriter{path: path, onWrite: func(n int64) {
+				downloaded += n
+				if progress != nil {
+					progress(downloaded)
+				}
+			}}
+			if err := w.open(); err != nil {
+				return err
+			}
+			_, derr := dl.Download(api, loc).WithThreads(4).Stream(ctx, w)
+			cerr := w.close()
+			if derr != nil {
+				_ = os.Remove(path)
+				return fmt.Errorf("下载帖子媒体失败: %w", derr)
+			}
+			if cerr != nil {
+				return cerr
+			}
+			st, _ := os.Stat(path)
+			sz := size
+			if st != nil {
+				sz = st.Size()
+			}
+			out = append(out, PostMedia{Path: path, Size: sz, Title: title})
+		}
+		if len(out) == 0 {
+			return fmt.Errorf("该帖子没有可下载的媒体（纯文本或媒体形态不支持）")
+		}
+		return nil
+	})
+	if err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// fetchPostMessages 取帖子消息；组图（grouped_id 相同）把同组一并取回。
+func fetchPostMessages(ctx context.Context, api *tg.Client, ch *tg.Channel, postID int) ([]*tg.Message, error) {
+	get := func(ids []int) ([]*tg.Message, error) {
+		in := make([]tg.InputMessageClass, 0, len(ids))
+		for _, id := range ids {
+			if id > 0 {
+				in = append(in, &tg.InputMessageID{ID: id})
+			}
+		}
+		res, err := api.ChannelsGetMessages(ctx, &tg.ChannelsGetMessagesRequest{
+			Channel: &tg.InputChannel{ChannelID: ch.ID, AccessHash: ch.AccessHash},
+			ID:      in,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("读取帖子失败: %w", err)
+		}
+		var msgs []*tg.Message
+		switch r := res.(type) {
+		case *tg.MessagesChannelMessages:
+			for _, mc := range r.Messages {
+				if mm, ok := mc.(*tg.Message); ok {
+					msgs = append(msgs, mm)
+				}
+			}
+		case *tg.MessagesMessages:
+			for _, mc := range r.Messages {
+				if mm, ok := mc.(*tg.Message); ok {
+					msgs = append(msgs, mm)
+				}
+			}
+		}
+		return msgs, nil
+	}
+	main, err := get([]int{postID})
+	if err != nil || len(main) == 0 {
+		return main, err
+	}
+	gid, ok := main[0].GetGroupedID()
+	if !ok || gid == 0 {
+		return main, nil
+	}
+	// 组图成员 ID 与主帖相邻：前后各探 10 条，筛同 grouped_id。
+	var ids []int
+	for d := -10; d <= 10; d++ {
+		if d != 0 {
+			ids = append(ids, postID+d)
+		}
+	}
+	near, err := get(ids)
+	if err != nil {
+		return main, nil // 组图扩展失败不拖垮主帖
+	}
+	all := main
+	for _, mm := range near {
+		if g, ok := mm.GetGroupedID(); ok && g == gid {
+			all = append(all, mm)
+		}
+	}
+	// 按 ID 升序（组图原始顺序）。
+	for i := 0; i < len(all); i++ {
+		for j := i + 1; j < len(all); j++ {
+			if all[j].ID < all[i].ID {
+				all[i], all[j] = all[j], all[i]
+			}
+		}
+	}
+	return all, nil
+}
+
+// mediaLocation 提取媒体下载位置、扩展名与大小。
+func mediaLocation(msg *tg.Message) (tg.InputFileLocationClass, string, int64, bool) {
+	switch media := msg.Media.(type) {
+	case *tg.MessageMediaPhoto:
+		photo, ok := media.Photo.(*tg.Photo)
+		if !ok {
+			return nil, "", 0, false
+		}
+		best := ""
+		bestSize := -1
+		for _, s := range photo.Sizes {
+			switch sz := s.(type) {
+			case *tg.PhotoSize:
+				if sz.Size > bestSize {
+					best, bestSize = sz.Type, sz.Size
+				}
+			case *tg.PhotoSizeProgressive:
+				if n := len(sz.Sizes); n > 0 && sz.Sizes[n-1] > bestSize {
+					best, bestSize = sz.Type, sz.Sizes[n-1]
+				}
+			}
+		}
+		if best == "" {
+			return nil, "", 0, false
+		}
+		return &tg.InputPhotoFileLocation{
+			ID: photo.ID, AccessHash: photo.AccessHash,
+			FileReference: photo.FileReference, ThumbSize: best,
+		}, ".jpg", int64(bestSize), true
+	case *tg.MessageMediaDocument:
+		doc, ok := media.Document.(*tg.Document)
+		if !ok {
+			return nil, "", 0, false
+		}
+		ext := extFromMime(doc.MimeType)
+		for _, a := range doc.Attributes {
+			if fn, ok := a.(*tg.DocumentAttributeFilename); ok {
+				if e := filepath.Ext(fn.FileName); e != "" {
+					ext = e
+				}
+			}
+		}
+		if ext == "" {
+			ext = ".bin"
+		}
+		return &tg.InputDocumentFileLocation{
+			ID: doc.ID, AccessHash: doc.AccessHash,
+			FileReference: doc.FileReference,
+		}, ext, doc.Size, true
+	}
+	return nil, "", 0, false
+}
+
+func extFromMime(mime string) string {
+	switch strings.ToLower(mime) {
+	case "video/mp4":
+		return ".mp4"
+	case "video/quicktime":
+		return ".mov"
+	case "video/webm":
+		return ".webm"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/png":
+		return ".png"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	case "audio/mpeg":
+		return ".mp3"
+	case "audio/ogg":
+		return ".ogg"
+	}
+	return ""
+}
+
+func postTitle(msg *tg.Message, channel string, postID int) string {
+	text := strings.TrimSpace(msg.Message)
+	if text == "" {
+		return fmt.Sprintf("Telegram %s #%d", channel, postID)
+	}
+	r := []rune(text)
+	if len(r) > 80 {
+		r = r[:80]
+	}
+	return strings.TrimSpace(string(r))
+}
+
+type countWriter struct {
+	path    string
+	f       *os.File
+	onWrite func(n int64)
+}
+
+func (w *countWriter) open() error {
+	f, err := os.Create(w.path)
+	if err != nil {
+		return err
+	}
+	w.f = f
+	return nil
+}
+
+func (w *countWriter) Write(p []byte) (int, error) {
+	n, err := w.f.Write(p)
+	if n > 0 && w.onWrite != nil {
+		w.onWrite(int64(n))
+	}
+	return n, err
+}
+
+func (w *countWriter) close() error {
+	if w.f == nil {
+		return nil
+	}
+	return w.f.Close()
+}

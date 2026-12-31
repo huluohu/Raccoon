@@ -28,6 +28,7 @@ import (
 	"github.com/huluohu/raccoon/internal/subscription"
 	"github.com/huluohu/raccoon/internal/task"
 	"github.com/huluohu/raccoon/internal/tgbot"
+	"github.com/huluohu/raccoon/internal/tguser"
 	"github.com/huluohu/raccoon/internal/web"
 )
 
@@ -54,6 +55,8 @@ type Server struct {
 	monitorCancel  context.CancelFunc    // 停机时停采样器
 	credProbe      *credentialProbe      // 凭据健康探针（定期验证 Cookie 有效性）
 	ai             *ai.Summarizer        // AI 视频总结与转录服务
+
+	tgUser *tguser.Manager // Telegram 账号扫码登录（MTProto 登录态下载）
 
 	// Telegram 通道状态（docs/08 W4.8）。
 	tgClient *tgbot.Client
@@ -89,6 +92,7 @@ func New(cfg *config.Config, st *store.Store, logger *logx.Logger) (*Server, err
 	}
 	s.vault = vault
 	s.setupAuth()
+	s.setupTelegramUser()
 	s.setupTasks()
 	s.setupConfig()
 	s.setupCredentials()

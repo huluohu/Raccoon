@@ -30,6 +30,9 @@ import (
 // setupTasks 装配任务系统（Manager）+ 注册路由。
 func (s *Server) setupTasks() {
 	eng := engine.NewSet("", "")
+	if s.tgUser != nil && eng.Telegram != nil {
+		eng.Telegram.SetFallback(tgUserFallback{m: s.tgUser})
+	}
 	hub := sse.New(s.log)
 	s.hub = hub
 	tm := task.NewManager(s.store, s.cfg, eng, hub, s.log.With("tasks"))
