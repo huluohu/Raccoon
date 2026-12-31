@@ -60,9 +60,12 @@ func installSSRFStub(t *testing.T, responses map[string]*http.Response) {
 }
 
 // Test任务提交_拒绝内网入口 URL 指向内网/环回/云元数据的，一律拒绝。
+//
+// 注意顺序：环境先建、桩后装——newSecEnv 会装一份默认传输层桩，
+// 后装的脚本化桩必须赢，否则重定向链永远走不到内网跳（2026-12-31 实测踩过）。
 func Test任务提交_拒绝内网入口URL(t *testing.T) {
-	installSSRFStub(t, map[string]*http.Response{})
 	baseURL := newAuthDisabledEnv(t)
+	installSSRFStub(t, map[string]*http.Response{})
 	for _, bad := range []string{
 		"http://169.254.169.254/latest/meta-data",
 		"http://127.0.0.1:8530/admin",
@@ -81,10 +84,10 @@ func Test任务提交_拒绝内网入口URL(t *testing.T) {
 // Test任务提交_拒绝跳向内网的重定向 入口是公网地址（校验通过），
 // 但它 302 到云元数据端点——逐跳复查必须拦下。
 func Test任务提交_拒绝跳向内网的重定向(t *testing.T) {
+	baseURL := newAuthDisabledEnv(t)
 	installSSRFStub(t, map[string]*http.Response{
 		"http://jump.example/r": ssrfRedirect("http://169.254.169.254/latest/meta-data/"),
 	})
-	baseURL := newAuthDisabledEnv(t)
 	body := `{"items":[{"url":"http://jump.example/r"}]}`
 	code, raw, _ := secDoBody(t, http.MethodPost, baseURL+"/api/v1/tasks", body, secOpts{})
 	if code != http.StatusBadRequest {
@@ -97,11 +100,11 @@ func Test任务提交_拒绝跳向内网的重定向(t *testing.T) {
 
 // Test任务提交_拒绝多跳后跳向内网 第一跳是公网地址，第二跳才指向内网。
 func Test任务提交_拒绝多跳后跳向内网(t *testing.T) {
+	baseURL := newAuthDisabledEnv(t)
 	installSSRFStub(t, map[string]*http.Response{
 		"http://jump.example/h1": ssrfRedirect("http://cdn.example/h2"),
 		"http://cdn.example/h2":  ssrfRedirect("http://127.0.0.1:8530/admin"),
 	})
-	baseURL := newAuthDisabledEnv(t)
 	body := `{"items":[{"url":"http://jump.example/h1"}]}`
 	code, raw, _ := secDoBody(t, http.MethodPost, baseURL+"/api/v1/tasks", body, secOpts{})
 	if code != http.StatusBadRequest {
@@ -112,10 +115,10 @@ func Test任务提交_拒绝多跳后跳向内网(t *testing.T) {
 // Test任务提交_正常公网URL放行 不能把正常下载搞挂（这是最该守住的一条：
 // 误伤会让所有用户都下不了东西）。
 func Test任务提交_正常公网URL放行(t *testing.T) {
+	baseURL := newAuthDisabledEnv(t)
 	installSSRFStub(t, map[string]*http.Response{
 		"http://site.example/video": {StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}},
 	})
-	baseURL := newAuthDisabledEnv(t)
 	body := `{"items":[{"url":"http://site.example/video"}]}`
 	code, raw, _ := secDoBody(t, http.MethodPost, baseURL+"/api/v1/tasks", body, secOpts{})
 	if code != http.StatusCreated {
@@ -125,10 +128,10 @@ func Test任务提交_正常公网URL放行(t *testing.T) {
 
 // Test任务提交_站内重定向放行 站点常见的路径改写重定向不能被误伤。
 func Test任务提交_站内重定向放行(t *testing.T) {
+	baseURL := newAuthDisabledEnv(t)
 	installSSRFStub(t, map[string]*http.Response{
 		"http://site.example/old": ssrfRedirect("/new"),
 	})
-	baseURL := newAuthDisabledEnv(t)
 	body := `{"items":[{"url":"http://site.example/old"}]}`
 	code, raw, _ := secDoBody(t, http.MethodPost, baseURL+"/api/v1/tasks", body, secOpts{})
 	if code != http.StatusCreated {
