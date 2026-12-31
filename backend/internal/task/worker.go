@@ -848,6 +848,8 @@ func fixHintFor(code string) string {
 	switch code {
 	case "AUTH_REQUIRED":
 		return fixHintGotoCredentials()
+	case "TELEGRAM_DOWNLOAD_FAILED":
+		return `{"action":"retry","label":"Telegram 登录态下载失败，真实原因见错误信息；确认该账号在 Telegram 里能打开这个频道帖子、连接页「使用代理」开关与全局代理正常后重试"}`
 	case "BOT_CHECK":
 		return `{"action":"retry","label":"平台对本服务器 IP 的人机验证（非账号问题），可直接重试；频繁出现可在「连接」页配该平台 Cookie 或在「设置」页配代理"}`
 	case "FORMAT_UNAVAILABLE":

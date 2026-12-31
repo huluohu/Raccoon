@@ -125,7 +125,7 @@ var Registry = []Setting{
 	// 大文件只发文本通知（路径在服务器上，回传不动它）。
 	{Key: "telegram.api_id", Label: "Telegram API ID（扫码登录）", Desc: "扫码登录用 MTProto api_id（my.telegram.org 申请）；留空用内置公开客户端值", Default: "", Effective: Immediate},
 	{Key: "telegram.api_hash", Label: "Telegram API Hash（扫码登录）", Desc: "与 api_id 配对的 api_hash；留空用内置公开客户端值", Default: "", Effective: Immediate, Sensitive: true},
-	{Key: "telegram.use_proxy", Label: "Telegram 扫码登录使用代理", Desc: "账号扫码登录与登录态下载是否走全局「网络代理」（net.proxy）；关 = 直连 Telegram", Default: true, Effective: Immediate},
+	{Key: "telegram.use_proxy", Label: "Telegram 账号登录使用代理", Desc: "账号扫码登录与登录态下载是否走全局「网络代理」（net.proxy）；关 = 直连 Telegram", Default: true, Effective: Immediate},
 	{Key: "telegram.send_files", Label: "回传产物到 Telegram", Desc: "任务完成后回传产物文件到 Telegram（≤50MB）", Default: false, Effective: Immediate},
 	// ---- 微信公众号 / 远程下载集成 ----
 	{Key: "wechat.token", Label: "微信 Webhook Token", Desc: "微信公众号 Webhook 校验令牌（Token）", Default: "", Effective: Immediate, Sensitive: true},

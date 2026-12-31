@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStatusIdleNoSession(t *testing.T) {
@@ -112,5 +113,55 @@ func TestErrTextsGuide(t *testing.T) {
 	}
 	if !strings.Contains(ErrNoForwards.Error(), "禁止保存") {
 		t.Fatal("noforwards 文案应如实说明")
+	}
+}
+
+// StartQR 在已登录时不重启扫码流程，前端据状态直接关弹窗。
+func TestStartQRAuthorizedNoRestart(t *testing.T) {
+	dir := t.TempDir()
+	m := New(dir, nil, nil)
+	if err := m.ensureDir(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.sessionPath(), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	m.state = StateAuthorized
+	m.mu.Unlock()
+	if err := m.StartQR(); err != nil {
+		t.Fatal(err)
+	}
+	if st := m.Status(); st.State != StateAuthorized || !st.LoggedIn {
+		t.Fatalf("已登录状态应保持: %+v", st)
+	}
+}
+
+// waitFirstQR：二维码就绪或离开 waiting 都应立即返回，不傻等满超时。
+func TestWaitFirstQR(t *testing.T) {
+	m := New(t.TempDir(), nil, nil)
+	m.mu.Lock()
+	m.state = StateWaiting
+	m.mu.Unlock()
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		m.mu.Lock()
+		m.qrURL = "tg://login?token=x"
+		m.mu.Unlock()
+	}()
+	start := time.Now()
+	m.waitFirstQR(10 * time.Second)
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("二维码就绪后应立即返回，实际等了 %v", d)
+	}
+	// 状态离开 waiting（出错）同样立即返回。
+	m.mu.Lock()
+	m.qrURL = ""
+	m.state = StateError
+	m.mu.Unlock()
+	start = time.Now()
+	m.waitFirstQR(10 * time.Second)
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("出错后应立即返回，实际等了 %v", d)
 	}
 }

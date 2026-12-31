@@ -320,7 +320,7 @@ export interface TelegramUser {
 }
 
 /** Telegram 账号扫码登录会话状态（idle 未开始 / waiting 等扫码 / authorized 已登录 / error 失败）。 */
-export type TelegramUserState = 'idle' | 'waiting' | 'authorized' | 'error'
+export type TelegramUserState = 'idle' | 'waiting' | 'confirming' | 'authorized' | 'error'
 
 /** Telegram 账号登录状态（GET /integrations/telegram/user/status）。 */
 export interface TelegramUserStatus {

@@ -30,12 +30,13 @@ const emit = defineEmits<{
 const loggedIn = computed(() => props.status?.logged_in ?? false)
 const isError = computed(() => !loggedIn.value && props.status?.state === 'error')
 const isWaiting = computed(() => !loggedIn.value && props.status?.state === 'waiting')
+const isConfirming = computed(() => !loggedIn.value && props.status?.state === 'confirming')
 
 /** 卡片四态与其它通道卡一致：ok / bad / unconfigured（等待扫码仍算未登录）。 */
 const cardState = computed(() => (loggedIn.value ? 'ok' : isError.value ? 'bad' : 'unconfigured'))
 const glyph = computed(() => (loggedIn.value ? '✓' : isError.value ? '!' : '–'))
 const stateText = computed(() =>
-  loggedIn.value ? '已登录' : isError.value ? '登录失败' : isWaiting.value ? '等待扫码' : '未登录',
+  loggedIn.value ? '已登录' : isError.value ? '登录失败' : isConfirming.value ? '确认登录中' : isWaiting.value ? '等待扫码' : '未登录',
 )
 
 /** 已登录账号展示：昵称 + @用户名（用户名可为空，只显示昵称）。 */
@@ -57,6 +58,7 @@ const proxyText = computed(() => {
 const detail = computed(() => {
   if (loggedIn.value) return `当前账号：${accountText.value}`
   if (isError.value) return props.status?.error || '登录失败，请重新扫码'
+  if (isConfirming.value) return '已扫码，正在确认登录…'
   if (isWaiting.value) return '正在等待扫码确认，点「扫码登录」可重新打开二维码'
   return '点「扫码登录」用手机 Telegram 扫码即可启用'
 })
@@ -67,7 +69,7 @@ const detail = computed(() => {
     <header class="int-card-head">
       <span class="int-name">
         <span class="int-mark" aria-hidden="true">TG</span>
-        Telegram 账号扫码登录 · 下载频道帖子
+        Telegram 账号登录
       </span>
       <span class="int-state">
         <span class="int-glyph" aria-hidden="true">{{ glyph }}</span>

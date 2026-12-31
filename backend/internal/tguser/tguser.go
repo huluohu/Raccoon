@@ -23,7 +23,6 @@ import (
 
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
-	"github.com/gotd/td/telegram/auth/qrlogin"
 	"github.com/gotd/td/telegram/dcs"
 	"github.com/gotd/td/telegram/downloader"
 	"github.com/gotd/td/tg"
@@ -44,6 +43,7 @@ type State string
 const (
 	StateIdle       State = "idle"
 	StateWaiting    State = "waiting"    // 二维码已生成，等扫码确认
+	StateConfirming State = "confirming" // 已扫码确认，正在完成登录（导入会话）
 	StateAuthorized State = "authorized" // 已登录
 	StateError      State = "error"
 )
@@ -197,8 +197,13 @@ func (m *Manager) Status() Status {
 // token 过期自动刷新二维码，直到成功/出错/5 分钟超时。
 func (m *Manager) StartQR() error {
 	m.mu.Lock()
-	if m.state == StateWaiting {
+	if m.state == StateAuthorized && m.hasSession() {
 		m.mu.Unlock()
+		return nil // 已登录，前端据状态直接关弹窗刷新卡片
+	}
+	if m.state == StateWaiting || m.state == StateConfirming {
+		m.mu.Unlock()
+		m.waitFirstQR(25 * time.Second)
 		return nil // 已在等扫码，前端轮询拿当前二维码即可
 	}
 	if err := m.ensureDir(); err != nil {
@@ -220,12 +225,39 @@ func (m *Manager) StartQR() error {
 	m.errText = ""
 	m.mu.Unlock()
 	go m.runQR(ctx)
+	// 等首个二维码生成再返回：此前 start 立即返回空 url，前端拿空 url
+	// 渲染直接进错误态、轮询根本没启动（1.0.53「扫完页面没反应」一环）。
+	m.waitFirstQR(25 * time.Second)
 	return nil
+}
+
+// waitFirstQR 等二维码 url 就绪或状态离开 waiting（出错/已登录），带超时。
+func (m *Manager) waitFirstQR(timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		m.mu.Lock()
+		ready := m.qrURL != "" || m.state != StateWaiting
+		m.mu.Unlock()
+		if ready {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func (m *Manager) runQR(ctx context.Context) {
 	dispatcher := tg.NewUpdateDispatcher()
-	loggedIn := qrlogin.OnLoginToken(dispatcher)
+	// 登录信号必须缓冲：gotd 的 qrlogin.OnLoginToken 是无缓冲 channel +
+	// select-default，update 到达瞬间若主循环正忙于刷新 token（Export），
+	// 信号被直接丢弃，后端继续等下一张码——用户已确认、页面却毫无反应。
+	loggedIn := make(chan struct{}, 1)
+	dispatcher.OnLoginToken(func(ctx context.Context, e tg.Entities, update *tg.UpdateLoginToken) error {
+		select {
+		case loggedIn <- struct{}{}:
+		default:
+		}
+		return nil
+	})
 	client, _, err := m.newClient(dispatcher)
 	if err != nil {
 		m.mu.Lock()
@@ -255,7 +287,13 @@ func (m *Manager) runQR(ctx context.Context) {
 				continue // token 过期，刷新二维码
 			case <-loggedIn:
 			}
+			m.mu.Lock()
+			m.state = StateConfirming
+			m.mu.Unlock()
 			if _, err := client.QR().Import(ctx); err != nil {
+				if strings.Contains(err.Error(), "SESSION_PASSWORD_NEEDED") {
+					return fmt.Errorf("该账号开了两步验证，扫码后还需输入两步验证密码，当前版本暂不支持；可先在 Telegram 里关闭两步验证再扫码，或改用公开页能下的链接")
+				}
 				return fmt.Errorf("确认扫码登录失败: %w", err)
 			}
 			self, err := client.Self(ctx)
@@ -277,7 +315,7 @@ func (m *Manager) runQR(ctx context.Context) {
 	})
 	if err != nil {
 		m.mu.Lock()
-		if m.state == StateWaiting {
+		if m.state == StateWaiting || m.state == StateConfirming {
 			m.state = StateError
 			m.qrURL = ""
 			if errors.Is(err, context.DeadlineExceeded) {
@@ -394,9 +432,29 @@ func (m *Manager) DownloadPost(ctx context.Context, channel string, postID int, 
 		}
 		var ch *tg.Channel
 		for _, c := range resolved.Chats {
-			if cc, ok := c.(*tg.Channel); ok {
+			if cc, ok := c.(*tg.Channel); ok && strings.EqualFold(cc.Username, channel) {
 				ch = cc
 				break
+			}
+		}
+		if ch == nil {
+			// resolve 结果里可能带关联讨论组等其它 chat；按 peer 指向的
+			// channel id 精确取，拿不到再退回第一个 channel。
+			if peer, ok := resolved.Peer.(*tg.PeerChannel); ok {
+				for _, c := range resolved.Chats {
+					if cc, ok := c.(*tg.Channel); ok && cc.ID == peer.ChannelID {
+						ch = cc
+						break
+					}
+				}
+			}
+		}
+		if ch == nil {
+			for _, c := range resolved.Chats {
+				if cc, ok := c.(*tg.Channel); ok {
+					ch = cc
+					break
+				}
 			}
 		}
 		if ch == nil {
@@ -532,6 +590,22 @@ func fetchPostMessages(ctx context.Context, api *tg.Client, ch *tg.Channel, post
 
 // mediaLocation 提取媒体下载位置、扩展名与大小。
 func mediaLocation(msg *tg.Message) (tg.InputFileLocationClass, string, int64, bool) {
+	// 网页预览里嵌的图/视频同样是可下载媒体。
+	if wp, ok := msg.Media.(*tg.MessageMediaWebPage); ok {
+		if page, ok := wp.Webpage.(*tg.WebPage); ok {
+			inner := &tg.Message{}
+			switch {
+			case page.Document != nil:
+				inner.Media = &tg.MessageMediaDocument{Document: page.Document}
+			case page.Photo != nil:
+				inner.Media = &tg.MessageMediaPhoto{Photo: page.Photo}
+			default:
+				return nil, "", 0, false
+			}
+			return mediaLocation(inner)
+		}
+		return nil, "", 0, false
+	}
 	switch media := msg.Media.(type) {
 	case *tg.MessageMediaPhoto:
 		photo, ok := media.Photo.(*tg.Photo)

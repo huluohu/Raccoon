@@ -13,12 +13,12 @@ import RButton from '@/components/base/RButton.vue'
 
 const toast = useToastStore()
 
-const emit = defineEmits<{ (e: 'done'): void }>()
+const emit = defineEmits<{ (e: 'done'): void; (e: 'closed'): void }>()
 
 const open = ref(false)
 const starting = ref(false)
 const qrDataUrl = ref('')
-const phase = ref<'idle' | 'waiting' | 'authorized' | 'error'>('idle')
+const phase = ref<'idle' | 'waiting' | 'confirming' | 'authorized' | 'error'>('idle')
 const message = ref('')
 /** 当前已渲染的登录 url（仅用于比对后端是否刷新了 token，不外泄）。 */
 let currentUrl = ''
@@ -69,8 +69,16 @@ async function refreshQR() {
   try {
     const res = await api.telegramUserQrStart()
     if (gen !== pollGeneration) return
-    await renderQr(res.data.url)
-    if (gen !== pollGeneration) return
+    if ((res.data as { state?: string }).state === 'authorized') {
+      await applyState({ state: 'authorized' }, gen)
+      return
+    }
+    // 后端生成二维码是异步的：url 还没就绪时绝不能拿空值渲染（会抛错进
+    // 错误态、轮询根本没启动，扫完页面毫无反应）。先进等待态靠轮询拿码。
+    if (res.data.url) {
+      await renderQr(res.data.url)
+      if (gen !== pollGeneration) return
+    }
     phase.value = 'waiting'
     schedulePoll(gen)
   } catch (e) {
@@ -106,10 +114,21 @@ async function applyState(
 ) {
   if (st.state === 'authorized') {
     phase.value = 'authorized'
+    message.value = ''
     const who = st.user?.name ? `（${st.user.name}）` : ''
-    toast.success(`Telegram 账号扫码登录成功${who}`)
+    toast.success(`Telegram 账号登录成功${who}`)
     emit('done')
-    close()
+    // 成功态停留片刻再自动关，让用户明确看到登录完成（此前瞬间关窗，
+    // 加上卡片不刷新，看起来像什么都没发生）。
+    setTimeout(() => {
+      if (gen === pollGeneration) close()
+    }, 900)
+    return
+  }
+  if (st.state === 'confirming') {
+    phase.value = 'confirming'
+    message.value = ''
+    schedulePoll(gen)
     return
   }
   if (st.state === 'error') {
@@ -131,6 +150,9 @@ function close() {
   stopPolling()
   pollGeneration++
   open.value = false
+  // 无论成功还是中途关闭，都通知连接页刷新卡片状态：登录可能已在后端
+  // 完成，只是弹窗关早了，卡片不能还停在「未登录」等用户手动刷新。
+  emit('closed')
 }
 
 /** 供父组件（连接页卡片「扫码登录」按钮）触发取码开窗。 */
@@ -139,6 +161,7 @@ defineExpose({ start })
 const phaseText: Record<typeof phase.value, string> = {
   idle: '正在获取二维码…',
   waiting: '打开 Telegram → 设置 → 设备 → 连接桌面设备，扫描二维码并确认',
+  confirming: '已扫码，正在确认登录…',
   authorized: '已登录',
   error: '登录未完成',
 }
@@ -147,9 +170,9 @@ const phaseText: Record<typeof phase.value, string> = {
 <template>
   <teleport to="body">
     <div v-if="open" class="qr-mask" @click.self="close">
-      <div class="qr-card" role="dialog" aria-label="Telegram 账号扫码登录">
+      <div class="qr-card" role="dialog" aria-label="Telegram 账号登录">
         <header class="qr-head">
-          <h3 class="qr-title">Telegram 账号扫码登录 · 下载频道帖子</h3>
+          <h3 class="qr-title">Telegram 账号登录</h3>
           <button class="qr-close" type="button" aria-label="关闭" @click="close">×</button>
         </header>
         <p class="qr-sub">

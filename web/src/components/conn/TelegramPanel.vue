@@ -30,7 +30,7 @@ const emit = defineEmits<{
     <header class="int-card-head">
       <span class="int-name">
         <span class="int-mark" aria-hidden="true">T</span>
-        Telegram 机器人 · 发链接提交任务
+        Telegram 机器人
       </span>
       <span class="int-state">
         <span class="int-glyph" aria-hidden="true">{{ enabled ? '✓' : '–' }}</span>

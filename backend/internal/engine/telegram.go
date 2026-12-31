@@ -32,6 +32,9 @@ type TelegramPostFile struct {
 	Title string
 }
 
+// resolveTelegram 公开页解析（测试可替换，断言已登录路径不碰公开页）。
+var resolveTelegram = resolve.ResolveTelegram
+
 // TelegramEngine Telegram 频道帖子引擎。
 type TelegramEngine struct {
 	ytdlp    *YTDLP // 复用直链下载与进度解析能力
@@ -51,27 +54,58 @@ func (t *TelegramEngine) Available() error { return nil }
 func (t *TelegramEngine) Version() string  { return "1.0.0" }
 
 // Resolve 解析帖子元信息与媒体直链。
+//
+// 路线（2026-12-31 定版，参考 SaveAny-Bot 的 userbot 机制）：已扫码登录时
+// 消息链接直接走 MTProto 登录会话，根本不碰公开网页——公开页对被封禁展示/
+// 私有频道必失败，先碰它只会把任务卡死在解析阶段（1.0.53 实测：回退写在
+// Download 里，但 worker 先调 Resolve，解析失败任务直接终态，回退永远轮不到）。
+// 未登录才走公开页；公开页拿不到时明确引导扫码登录。
 func (t *TelegramEngine) Resolve(ctx context.Context, rawURL string, opts ResolveOpts) (*ResolveResult, error) {
-	res, err := resolve.ResolveTelegram(ctx, rawURL, proxyClient(opts.Proxy))
+	if t.fallback != nil && t.fallback.LoggedIn() {
+		if channel, postID, ok := resolve.TelegramPostParts(rawURL); ok {
+			return &ResolveResult{
+				Title:    fmt.Sprintf("Telegram @%s #%s", channel, postID),
+				Platform: "telegram",
+				VideoID:  channel + "_" + postID,
+				Formats:  []FormatInfo{{Quality: "best", Note: "Telegram 登录态（MTProto）下载"}},
+			}, nil
+		}
+	}
+	res, err := resolveTelegram(ctx, rawURL, proxyClient(opts.Proxy))
 	if err != nil {
-		return nil, telegramEngineErr(err)
+		return nil, t.publicErr(rawURL, err)
 	}
 	return telegramToResolveResult(res), nil
 }
 
+// publicErr 未登录时公开页失败的错误：封禁/私有类引导扫码登录，其余如实分类。
+func (t *TelegramEngine) publicErr(rawURL string, err error) error {
+	if errors.Is(err, resolve.ErrUnsupported) {
+		if _, _, ok := resolve.TelegramPostParts(rawURL); ok {
+			return &EngineError{
+				Code:    "AUTH_REQUIRED",
+				Message: "Telegram 网页端不展示该频道帖子，公开页无法解析媒体；请到「连接」页扫码登录 Telegram 账号后重试，登录后直接用账号会话下载这类帖子",
+			}
+		}
+	}
+	return telegramEngineErr(err)
+}
+
 // Download 解析出媒体直链后逐个交给 yt-dlp 下载（组图/多视频全下）。
 func (t *TelegramEngine) Download(ctx context.Context, rawURL string, opts DownloadOpts, onProgress func(Progress)) ([]DownloadedFile, error) {
+	// 已登录：直接 MTProto，不碰公开页；失败报 MTProto 真实错误，
+	// 不回退成公开页 NOT_SUPPORTED 误导排障。
+	if t.fallback != nil && t.fallback.LoggedIn() {
+		if fb := t.downloadViaLogin(ctx, rawURL, opts, onProgress); fb != nil {
+			return fb.files, fb.err
+		}
+	}
 	if t.ytdlp == nil {
 		return nil, &EngineError{Code: "ENGINE_UNAVAILABLE", Message: "底层下载器不可用"}
 	}
-	res, err := resolve.ResolveTelegram(ctx, rawURL, proxyClient(opts.HTTPProxy))
+	res, err := resolveTelegram(ctx, rawURL, proxyClient(opts.HTTPProxy))
 	if err != nil {
-		// 公开页拿不到（频道被网页端封禁展示/私有等）：已扫码登录则
-		// 自动改走 MTProto 登录会话；未登录给明确引导，不再只报封禁。
-		if fbErr := t.downloadViaLogin(ctx, rawURL, opts, onProgress); fbErr != nil {
-			return fbErr.files, fbErr.err
-		}
-		return nil, telegramEngineErr(err)
+		return nil, t.publicErr(rawURL, err)
 	}
 	media := res.MediaURLs
 	if len(media) == 0 {
@@ -146,8 +180,8 @@ func (t *TelegramEngine) downloadViaLogin(ctx context.Context, rawURL string, op
 	}
 	if !t.fallback.LoggedIn() {
 		return &fallbackResult{err: &EngineError{
-			Code:    "NOT_SUPPORTED",
-			Message: "Telegram 网页端不展示该频道帖子，公开页无法解析媒体；请到「连接」页扫码登录 Telegram 账号后重试，登录态可下载这类帖子",
+			Code:    "AUTH_REQUIRED",
+			Message: "Telegram 网页端不展示该频道帖子，公开页无法解析媒体；请到「连接」页扫码登录 Telegram 账号后重试，登录后直接用账号会话下载这类帖子",
 		}}
 	}
 	postID, err := strconv.Atoi(postIDStr)
@@ -168,7 +202,10 @@ func (t *TelegramEngine) downloadViaLogin(ctx context.Context, rawURL string, op
 	}
 	got, err := t.fallback.DownloadPost(ctx, channel, postID, opts.SaveDir, nameFor, progress)
 	if err != nil {
-		return &fallbackResult{err: &EngineError{Code: "NOT_SUPPORTED", Message: err.Error()}}
+		return &fallbackResult{err: &EngineError{
+			Code:    "TELEGRAM_DOWNLOAD_FAILED",
+			Message: "已登录 Telegram 账号，登录态下载失败：" + err.Error(),
+		}}
 	}
 	files := make([]DownloadedFile, 0, len(got))
 	for _, f := range got {

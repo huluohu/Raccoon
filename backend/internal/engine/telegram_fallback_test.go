@@ -3,8 +3,12 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/huluohu/raccoon/internal/resolve"
 )
 
 type fakeFallback struct {
@@ -58,5 +62,75 @@ func TestTelegramFallbackNoFallbackNil(t *testing.T) {
 	e := NewTelegramEngine(nil)
 	if res := e.downloadViaLogin(context.Background(), "https://t.me/pppp1993/37828", DownloadOpts{}, nil); res != nil {
 		t.Fatal("未装配回退应返回 nil（报原始公开页错误）")
+	}
+}
+
+// 已登录：Resolve 与 Download 都直接走 MTProto，绝不请求公开页
+// （1.0.53 实测根因：回退只写在 Download，worker 先调 Resolve 就终态了）。
+func TestTelegramLoggedInSkipsPublicPage(t *testing.T) {
+	publicCalled := false
+	orig := resolveTelegram
+	resolveTelegram = func(ctx context.Context, rawURL string, hc *http.Client) (*resolve.Resolution, error) {
+		publicCalled = true
+		return nil, errors.New("不该被调用")
+	}
+	defer func() { resolveTelegram = orig }()
+
+	fb := &fakeFallback{loggedIn: true, files: []TelegramPostFile{{Path: "/dl/a.mp4", Size: 10, Title: "标题"}}}
+	e := NewTelegramEngine(nil)
+	e.SetFallback(fb)
+
+	res, err := e.Resolve(context.Background(), "https://t.me/pppp1993/37828", ResolveOpts{})
+	if err != nil || res == nil || res.Platform != "telegram" {
+		t.Fatalf("已登录 Resolve 应直接给登录态结果: %+v err=%v", res, err)
+	}
+	files, err := e.Download(context.Background(), "https://t.me/pppp1993/37828", DownloadOpts{SaveDir: t.TempDir()}, nil)
+	if err != nil || len(files) != 1 || files[0].Path != "/dl/a.mp4" {
+		t.Fatalf("已登录 Download 应走 MTProto 落盘: %+v err=%v", files, err)
+	}
+	if publicCalled {
+		t.Fatal("已登录路径不许请求公开页")
+	}
+	if !fb.called {
+		t.Fatal("应调用 MTProto 回退下载")
+	}
+}
+
+// 已登录但 MTProto 失败：报真实错误，不回退成公开页 NOT_SUPPORTED。
+func TestTelegramLoggedInMTProtoErrorPassthrough(t *testing.T) {
+	orig := resolveTelegram
+	resolveTelegram = func(ctx context.Context, rawURL string, hc *http.Client) (*resolve.Resolution, error) {
+		t.Fatal("已登录不许请求公开页")
+		return nil, nil
+	}
+	defer func() { resolveTelegram = orig }()
+
+	fb := &fakeFallback{loggedIn: true, err: errors.New("解析频道 @pppp1993 失败: CHANNEL_INVALID")}
+	e := NewTelegramEngine(nil)
+	e.SetFallback(fb)
+	_, err := e.Download(context.Background(), "https://t.me/pppp1993/37828", DownloadOpts{SaveDir: t.TempDir()}, nil)
+	var ee *EngineError
+	if !errors.As(err, &ee) || ee.Code != "TELEGRAM_DOWNLOAD_FAILED" {
+		t.Fatalf("应报 TELEGRAM_DOWNLOAD_FAILED: %v", err)
+	}
+	if !strings.Contains(ee.Message, "CHANNEL_INVALID") || strings.Contains(ee.Message, "NOT_SUPPORTED") {
+		t.Fatalf("应透传 MTProto 真实错误: %s", ee.Message)
+	}
+}
+
+// 未登录 + 公开页封禁：明确引导扫码登录（AUTH_REQUIRED），不报裸 NOT_SUPPORTED。
+func TestTelegramNotLoggedInPublicBannedGuidesLogin(t *testing.T) {
+	orig := resolveTelegram
+	resolveTelegram = func(ctx context.Context, rawURL string, hc *http.Client) (*resolve.Resolution, error) {
+		return nil, fmt.Errorf("%w：Telegram 网页端不展示该频道帖子", resolve.ErrUnsupported)
+	}
+	defer func() { resolveTelegram = orig }()
+
+	e := NewTelegramEngine(nil)
+	e.SetFallback(&fakeFallback{loggedIn: false})
+	_, err := e.Resolve(context.Background(), "https://t.me/pppp1993/37828", ResolveOpts{})
+	var ee *EngineError
+	if !errors.As(err, &ee) || ee.Code != "AUTH_REQUIRED" || !strings.Contains(ee.Message, "扫码登录") {
+		t.Fatalf("未登录封禁应引导扫码: %v", err)
 	}
 }

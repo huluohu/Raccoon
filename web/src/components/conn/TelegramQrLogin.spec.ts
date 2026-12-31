@@ -97,7 +97,38 @@ describe('TelegramQrLogin 组件', () => {
     const w = await openDialog()
     await vi.advanceTimersByTimeAsync(2100)
     expect(w.emitted('done')).toBeTruthy()
+    // 成功态先明确展示，再自动关弹窗并通知连接页刷新卡片
+    expect(qText('.qr-status')).toContain('已登录')
+    await vi.advanceTimersByTimeAsync(1000)
     expect(q('.qr-card')).toBeNull()
+    expect(w.emitted('closed')).toBeTruthy()
+  })
+
+  it('start 返回空 url（后端异步生成中）：不进错误态，靠轮询拿码渲染', async () => {
+    vi.mocked(api.telegramUserQrStart).mockResolvedValue({
+      data: { url: '', expires_in: 0 },
+    } as never)
+    vi.mocked(api.telegramUserQrStatus).mockResolvedValue({
+      data: { state: 'waiting', url: 'tg://login?token=late', expires_in: 30 },
+    })
+    await openDialog()
+    expect(qText('.qr-status')).toContain('扫描二维码')
+    await vi.advanceTimersByTimeAsync(2100)
+    expect(QRCode.toDataURL).toHaveBeenLastCalledWith('tg://login?token=late', expect.anything())
+    expect(q('.qr-img')).not.toBeNull()
+  })
+
+  it('confirming：显示已扫码确认中，继续轮询到 authorized', async () => {
+    vi.mocked(api.telegramUserQrStatus)
+      .mockResolvedValueOnce({ data: { state: 'confirming' } } as never)
+      .mockResolvedValue({
+        data: { state: 'authorized', user: { id: 42, name: '小浣熊', username: 'raccoon' } },
+      })
+    const w = await openDialog()
+    await vi.advanceTimersByTimeAsync(2100)
+    expect(qText('.qr-status')).toContain('已扫码')
+    await vi.advanceTimersByTimeAsync(2100)
+    expect(w.emitted('done')).toBeTruthy()
   })
 
   it('error：显示后端文案、停轮询，并可重新扫码', async () => {

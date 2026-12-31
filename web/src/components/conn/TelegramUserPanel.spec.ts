@@ -104,7 +104,7 @@ describe('TelegramUserPanel 代理展示', () => {
       props: { status: { logged_in: false, state: 'idle', proxy: 'socks5://127.0.0.1:7890', use_proxy: true } },
       global: { stubs },
     })
-    expect(w.text()).toContain('Telegram 账号扫码登录 · 下载频道帖子')
+    expect(w.text()).toContain('Telegram 账号登录')
     expect(w.text()).toContain('经全局代理连接：socks5://127.0.0.1:7890')
     const btn = w.findAll('button').find((b) => b.text().includes('使用代理'))!
     await btn.trigger('click')

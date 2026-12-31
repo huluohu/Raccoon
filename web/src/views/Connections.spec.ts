@@ -416,8 +416,8 @@ describe('Connections 视图', () => {
     await flushPromises()
 
     const card = w.findAll('.int-card')[3]
-    expect(card.text()).toContain('Telegram 账号扫码登录 · 下载频道帖子')
-    expect(w.findAll('.int-card')[2].text()).toContain('Telegram 机器人 · 发链接提交任务')
+    expect(card.text()).toContain('Telegram 账号登录')
+    expect(w.findAll('.int-card')[2].text()).toContain('Telegram 机器人')
     expect(card.text()).toContain('使用代理')
     expect(card.text()).toContain('全局代理未配置')
     expect(card.attributes('data-state')).toBe('unconfigured')

@@ -7,7 +7,7 @@
 //
 // 铁律：前端永远拿不到明文，只能拿到 credential.Mask 的打码预览；
 // 换绑时留空 value 表示不改内容，提交空值等于「保持原样」而非「清空」。
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '@/api/client'
 import { useToastStore } from '@/stores/toast'
 import type { ClawBotStatus, ConfigItem, Credential, IntegrationChannelStatus, IntegrationStatus, MuseConnectResult, MuseStatus, TelegramStatus, TelegramUserStatus } from '@/api/types'
@@ -230,14 +230,42 @@ async function museDisconnect() {
 /** Telegram 账号扫码登录成功后刷新状态（弹窗已自动关闭）。 */
 async function onTelegramUserAuthorized() {
   await loadIntegrations()
-  toast.success('Telegram 账号扫码登录成功，公开页面下不了的频道帖子也能下了')
+  toast.success('Telegram 账号登录成功，公开页面下不了的频道帖子也能下了')
 }
+
+/**
+ * 扫码等待/确认期间连接页自己轮询账号状态：弹窗被关掉或轮询中断时，
+ * 卡片也要能自己从「未登录」翻到「已登录」，不靠用户手动刷新页面。
+ */
+let tgUserPoll: ReturnType<typeof setInterval> | null = null
+watch(
+  () => tgUserStatus.value?.state,
+  (state) => {
+    const active = state === 'waiting' || state === 'confirming'
+    if (active && tgUserPoll === null) {
+      tgUserPoll = setInterval(async () => {
+        try {
+          const res = await api.telegramUserStatus()
+          tgUserStatus.value = res.data
+        } catch {
+          /* 单次失败下轮再试 */
+        }
+      }, 3000)
+    } else if (!active && tgUserPoll !== null) {
+      clearInterval(tgUserPoll)
+      tgUserPoll = null
+    }
+  },
+)
+onBeforeUnmount(() => {
+  if (tgUserPoll !== null) clearInterval(tgUserPoll)
+})
 
 /** 退出 Telegram 账号登录（清掉服务端登录态，可随时重新扫码）。 */
 async function telegramUserLogout() {
   try {
     await api.telegramUserLogout()
-    toast.success('已退出 Telegram 账号扫码登录')
+    toast.success('已退出 Telegram 账号登录')
     await loadIntegrations()
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '退出登录失败')
@@ -503,7 +531,7 @@ onMounted(() => {
     <PageHeader
       eyebrow="CHANNELS"
       title="连接"
-      sub="与外部系统的集成：qBittorrent / 115 / Telegram 机器人 / Telegram 账号扫码登录 / 微信 / ClawBot / Muse · 内容平台的登录态在「平台账号」页"
+      sub="与外部系统的集成：qBittorrent / 115 / Telegram 机器人 / Telegram 账号登录 / 微信 / ClawBot / Muse · 内容平台的登录态在「平台账号」页"
     >
       <!-- 无「新建凭据」入口（2026-10-24 用户裁决）：集成参数走各通道的
            「填写参数」；内容平台凭据在「平台账号」页。 -->
@@ -514,7 +542,7 @@ onMounted(() => {
       <header class="int-head">
         <div>
           <h2 class="int-title">外部集成</h2>
-          <p class="int-sub">qBittorrent / 115 / Telegram 机器人（发链接提交任务）/ Telegram 账号扫码登录（下载频道帖子）/ 微信 / ClawBot / Muse 各通道的连接状态，实时探测，不假装可用</p>
+          <p class="int-sub">qBittorrent / 115 / Telegram 机器人 / Telegram 账号登录 / 微信 / ClawBot / Muse 各通道的连接状态，实时探测，不假装可用</p>
         </div>
         <RButton size="sm" variant="ghost" :disabled="integrationsLoading" @click="loadIntegrations">
           {{ integrationsLoading ? '刷新中…' : '刷新状态' }}
@@ -597,7 +625,7 @@ onMounted(() => {
       <ClawBotQrLogin ref="clawbotQr" @done="onClawbotAuthorized" />
 
       <!-- Telegram 账号扫码登录弹窗（后端持有登录会话并自动刷新二维码，这里只轻轮询） -->
-      <TelegramQrLogin ref="telegramQr" @done="onTelegramUserAuthorized" />
+      <TelegramQrLogin ref="telegramQr" @done="onTelegramUserAuthorized" @closed="loadIntegrations" />
 
       <!-- 连接 Muse 抽屉：接入地址 + 给 Muse 的一句话 + 一次性令牌 + 连通性自检 -->
       <MuseConnectDrawer
