@@ -46,6 +46,26 @@ const chosenQuality = ref('')
 /** 产物格式：''=源格式（默认）/ mp4 / mp3；post 阶段由 ffmpeg remux 或转码。 */
 const chosenFormat = ref('')
 
+/**
+ * 提交模式：media=下载媒体（默认，解析预览选清晰度）/ webpage=存网页。
+ *
+ * 存网页没有清晰度可挑，解析预览对它没有意义——该模式下主按钮直接入队
+ * （kind="webpage" 强制后端走网页存档引擎），批量导入同理免解析直接提交。
+ * 普通网页链接在 media 模式下仍由后端自动分类，这里只是显式强制入口。
+ */
+const submitMode = ref<'media' | 'webpage'>('media')
+const isWebpageMode = computed(() => submitMode.value === 'webpage')
+
+function setSubmitMode(mode: 'media' | 'webpage') {
+  if (submitMode.value === mode) return
+  submitMode.value = mode
+  // 预览卡是 media 模式的产物（选了清晰度才加入下载），切模式后留着会
+  // 让人以为它也能按新模式提交——直接收起，错误提示一并清掉。
+  preview.value = null
+  parseErr.value = ''
+  batchErr.value = ''
+}
+
 /** 是否磁力链接（只有磁力才能交给 qB / 115 通道）。 */
 function isMagnet(u: string): boolean {
   return /^magnet:\?/i.test((u || '').trim())
@@ -93,6 +113,24 @@ async function onPreview(target?: string) {
   submitting.value = true
   parseErr.value = ''
   preview.value = null
+  // 存网页模式：没有清晰度可挑，不走解析预览，直接带 kind 入队。
+  if (isWebpageMode.value) {
+    if (!/^https?:\/\//i.test(link)) {
+      parseErr.value = '存网页只支持 http(s) 链接，磁力 / ed2k 请切回「下载媒体」'
+      submitting.value = false
+      return
+    }
+    try {
+      await tasks.submit(link, undefined, undefined, 'webpage')
+      url.value = ''
+      toast.success('已加入存网页队列')
+    } catch (e) {
+      parseErr.value = errorText(e, '加入存网页失败')
+    } finally {
+      submitting.value = false
+    }
+    return
+  }
   // ed2k 链接没有「解析预览」（下载由 aMule 完成），直接入队。
   if (/^ed2k:\/\//i.test(link)) {
     try {
@@ -195,6 +233,11 @@ function syncBatchItems() {
 /** 已解析成功的条目（提交只用这些；解析失败的不静默丢弃，而是明确提示）。 */
 const parsedItems = computed(() => batchItems.value.filter((i) => i.preview !== null))
 
+/** 批量可提交条数：存网页免解析，粘了几条就能交几条；下载媒体只算解析成功的。 */
+const batchReadyCount = computed(() =>
+  isWebpageMode.value ? batchItems.value.length : parsedItems.value.length,
+)
+
 /**
  * 批量解析的节流参数。
  *
@@ -251,9 +294,11 @@ async function onBatchParse() {
 
 async function onBatchSubmit(mode: 'normal' | 'parent') {
   if (batchSubmitting.value) return
-  const items = parsedItems.value
+  // 存网页整批免解析：粘贴的链接直接带 kind 提交（与单条同一口径）。
+  const webpage = isWebpageMode.value
+  const items = webpage ? batchItems.value : parsedItems.value
   if (!items.length) {
-    batchErr.value = '没有已解析成功的链接，请先解析预览'
+    batchErr.value = webpage ? '还没有链接，先粘贴要存的网页链接' : '没有已解析成功的链接，请先解析预览'
     return
   }
   // 服务端上限：POST /tasks 最多 50 条，POST /tasks/parent 最多 200 条（backend task_handler.go）。
@@ -269,23 +314,27 @@ async function onBatchSubmit(mode: 'normal' | 'parent') {
   // 2026-10-30 修：批量此前**只带 quality**，convert_to 与 kind 全丢——
   // 于是批量提交的任务永远拿不到 mp4/mp3（单条预览有这两项，批量没有），
   // 用户在批量面板里根本选不到产物格式。
-  const payload = items.map((i) => ({
-    url: i.url,
-    quality: i.quality || 'best',
-    ...(batchKind.value ? { kind: batchKind.value } : {}),
-    ...(batchFormat.value ? { convert_to: batchFormat.value } : {}),
-  }))
+  // 存网页不带 quality / convert_to / 通道：那些是媒体下载的概念，
+  // kind="webpage" 一项就把整批强制到网页存档引擎。
+  const payload: { url: string; quality?: string; kind?: string; convert_to?: string }[] = webpage
+    ? items.map((i) => ({ url: i.url, kind: 'webpage' }))
+    : items.map((i) => ({
+        url: i.url,
+        quality: i.quality || 'best',
+        ...(batchKind.value ? { kind: batchKind.value } : {}),
+        ...(batchFormat.value ? { convert_to: batchFormat.value } : {}),
+      }))
   try {
     if (mode === 'parent') {
       // 父任务创建走 POST /tasks/parent（docs/05 §5）：父卡聚合子进度。
-      const res = await tasks.submitParent(payload, payload[0].quality)
+      const res = await tasks.submitParent(payload, webpage ? undefined : payload[0].quality)
       toast.success(`已创建批量任务，共 ${res.child_total} 个子项`)
     } else {
       // 普通任务走 POST /tasks。
       const res = await tasks.submitBatch(payload)
       const conflicts = res.conflicts?.length ?? 0
       if (conflicts) toast.warning(`已加入 ${res.data.length} 个，${conflicts} 个链接已在队列中`)
-      else toast.success(`已加入 ${res.data.length} 个下载任务`)
+      else toast.success(webpage ? `已加入 ${res.data.length} 个存网页任务` : `已加入 ${res.data.length} 个下载任务`)
     }
     batchText.value = ''
     batchItems.value = []
@@ -668,17 +717,42 @@ onBeforeUnmount(() => {
          错误分两类：解析/列表这类页面级错误走下方 .err 段落（带重试上下文），
          提交框自身的校验错误交给 QuickSubmit 内联。 -->
     <div class="submit">
-      <p class="submit-label">先解析看看清晰度，选好再加入队列</p>
+      <!-- 模式切换与说明同行、靠右收着：默认仍是下载媒体，存网页是显式入口，
+           不抢输入框那一行的位置（解析预览/批量导入与输入框同行的布局不变）。 -->
+      <div class="submit-head">
+        <p class="submit-label">
+          {{ isWebpageMode ? '把整个网页存下来，正文、图片与整页截图一并保存' : '先解析看看清晰度，选好再加入队列' }}
+        </p>
+        <div class="mode-switch" role="radiogroup" aria-label="提交模式">
+          <button
+            v-for="opt in [
+              { v: 'media' as const, label: '下载媒体' },
+              { v: 'webpage' as const, label: '存网页' },
+            ]"
+            :key="opt.v"
+            type="button"
+            role="radio"
+            class="mode-btn"
+            :class="{ on: submitMode === opt.v }"
+            :aria-checked="submitMode === opt.v"
+            @click="setSubmitMode(opt.v)"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+      </div>
       <QuickSubmit
         v-model="url"
         input-id="task-url-input"
         :max-width="1440"
-        placeholder="粘贴视频 / 音频 / 合集链接，支持 B 站、YouTube 等 yt-dlp 可解析站点"
+        :placeholder="isWebpageMode ? '粘贴要保存的网页链接，提交后直接入队' : '粘贴视频 / 音频 / 合集链接，支持 B 站、YouTube 等 yt-dlp 可解析站点'"
         :submitting="submitting"
         @submit="onPreview"
       >
         <template #actions="{ submit, disabled }">
-          <RButton variant="accent" :disabled="disabled" @click="submit">解析预览</RButton>
+          <RButton variant="accent" :disabled="disabled" @click="submit">
+            {{ isWebpageMode ? '存网页' : '解析预览' }}
+          </RButton>
           <RButton variant="ghost" @click="batchOpen = !batchOpen">
             {{ batchOpen ? '收起批量导入' : '批量导入' }}
           </RButton>
@@ -821,24 +895,31 @@ onBeforeUnmount(() => {
     <section v-if="batchOpen" class="card batch">
       <header class="batch-head">
         <h2 class="card-title">批量导入</h2>
-        <span class="muted">一行一个链接，自动拆行去重 · 共 {{ batchItems.length }} 个</span>
+        <span class="muted">
+          {{
+            isWebpageMode
+              ? `一行一个网页链接，自动拆行去重 · 共 ${batchItems.length} 个，提交后直接入队`
+              : `一行一个链接，自动拆行去重 · 共 ${batchItems.length} 个`
+          }}
+        </span>
       </header>
       <textarea
         v-model="batchText"
         class="textarea"
         rows="4"
         spellcheck="false"
-        placeholder="https://www.youtube.com/watch?v=...&#10;https://www.bilibili.com/video/BV..."
+        :placeholder="isWebpageMode ? 'https://example.com/article-1\nhttps://example.com/article-2' : 'https://www.youtube.com/watch?v=...\nhttps://www.bilibili.com/video/BV...'"
         aria-label="批量链接"
       />
       <div class="batch-ops">
-        <RButton size="sm" :disabled="!batchItems.length || batchParsing" @click="onBatchParse">
+        <!-- 存网页没有清晰度可挑，解析预览整步省掉，粘完直接入队。 -->
+        <RButton v-if="!isWebpageMode" size="sm" :disabled="!batchItems.length || batchParsing" @click="onBatchParse">
           {{ batchParsing ? '解析中…' : '解析预览' }}
         </RButton>
         <RButton
           size="sm"
           variant="accent"
-          :disabled="!parsedItems.length || batchSubmitting"
+          :disabled="!batchReadyCount || batchSubmitting"
           @click="onBatchSubmit('normal')"
         >
           普通入队
@@ -846,7 +927,7 @@ onBeforeUnmount(() => {
         <RButton
           size="sm"
           variant="accent"
-          :disabled="!parsedItems.length || batchSubmitting"
+          :disabled="!batchReadyCount || batchSubmitting"
           @click="onBatchSubmit('parent')"
         >
           建批量任务（父子）
@@ -854,8 +935,8 @@ onBeforeUnmount(() => {
       </div>
       <p v-if="batchErr" class="err">{{ batchErr }}</p>
 
-      <!-- 下载通道：整批生效。留空=自动（按「存储策略」设置走）。 -->
-      <div class="fmt-row" role="radiogroup" aria-label="下载通道">
+      <!-- 下载通道：整批生效。留空=自动（按「存储策略」设置走）。存网页不走通道，整行隐去。 -->
+      <div v-if="!isWebpageMode" class="fmt-row" role="radiogroup" aria-label="下载通道">
         <span class="fmt-label">通道</span>
         <button
           v-for="opt in [
@@ -877,7 +958,7 @@ onBeforeUnmount(() => {
 
       <!-- 产物格式：整批生效。缺省=源格式零开销；MP4 优先无损 remux、
            MP3 提取音轨。此前批量面板没有这个控件，批量任务也永远拿不到 mp4/mp3。 -->
-      <div class="fmt-row" role="radiogroup" aria-label="产物格式">
+      <div v-if="!isWebpageMode" class="fmt-row" role="radiogroup" aria-label="产物格式">
         <span class="fmt-label">格式</span>
         <button
           v-for="opt in [
@@ -913,13 +994,19 @@ onBeforeUnmount(() => {
               {{ item.preview?.title || item.url }}
             </p>
             <p class="bi-meta">
-              <PlatformBadge v-if="item.preview" :platform="item.preview.platform" />
-              <span v-if="item.preview" class="tnum">时长 {{ formatDuration(item.preview.duration) }}</span>
-              <span v-if="item.preview?.is_playlist" class="pill pill--warn">合集</span>
-              <span v-if="item.error" class="bi-err">{{ item.error }}</span>
-              <span v-else-if="!item.preview" class="muted">待解析</span>
+              <template v-if="isWebpageMode">
+                <span class="pill pill--muted">网页</span>
+                <span class="muted">待提交</span>
+              </template>
+              <template v-else>
+                <PlatformBadge v-if="item.preview" :platform="item.preview.platform" />
+                <span v-if="item.preview" class="tnum">时长 {{ formatDuration(item.preview.duration) }}</span>
+                <span v-if="item.preview?.is_playlist" class="pill pill--warn">合集</span>
+                <span v-if="item.error" class="bi-err">{{ item.error }}</span>
+                <span v-else-if="!item.preview" class="muted">待解析</span>
+              </template>
             </p>
-            <div v-if="item.preview" class="qualities" role="radiogroup" aria-label="清晰度">
+            <div v-if="item.preview && !isWebpageMode" class="qualities" role="radiogroup" aria-label="清晰度">
               <button
                 v-for="f in item.preview.formats"
                 :key="f.quality"
@@ -938,7 +1025,9 @@ onBeforeUnmount(() => {
           </div>
         </li>
       </ul>
-      <p v-else class="muted">还没有链接。粘贴多行链接后会在这里逐条展示解析预览。</p>
+      <p v-else class="muted">
+        {{ isWebpageMode ? '还没有链接。粘贴多行网页链接后，点「普通入队」整批保存。' : '还没有链接。粘贴多行链接后会在这里逐条展示解析预览。' }}
+      </p>
     </section>
 
     <!-- 任务列表（方案 §3 视图级组件 TaskList：筛选 + 批量工具条） -->
@@ -1060,8 +1149,24 @@ onBeforeUnmount(() => {
    输入框不随内容区无限拉宽：URL 输入 640px 足够展示长链接，
    再宽只会把按钮挤到屏幕尽头、整行比例失衡。 */
 .submit { display: flex; flex-direction: column; gap: 8px; }
+/* 说明 + 模式切换同行：切换靠右收着，窄屏整组换行，不挤输入框那一行。 */
+.submit-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 /* 区域说明：正文档 16px，一句话说清这块是干什么的。 */
 .submit-label { margin: 0; font-size: var(--font-body); color: var(--text-2); }
+/* 模式切换：与清晰度/格式同一套选中语言（accent 边 + accent-soft 底），
+   只是收成一个分段控件，克制不喧宾夺主。 */
+.mode-switch {
+  display: inline-flex; flex-shrink: 0; gap: 2px; padding: 2px;
+  border: 1px solid var(--border); border-radius: var(--radius-ctrl); background: var(--surface);
+}
+.mode-btn {
+  padding: 4px 12px; border: 1px solid transparent; border-radius: var(--radius-ctrl);
+  background: transparent; font-size: var(--font-aux); color: var(--text-2); cursor: pointer;
+}
+.mode-btn.on {
+  border-color: var(--accent); background: var(--accent-soft);
+  color: var(--text-1); font-weight: var(--weight-medium);
+}
 /* 解析预览/批量导入与输入框同行：按钮不收缩，输入框吃剩余宽度；
    窄屏收紧按钮内边距，输入框仍保留可用宽度且不横向溢出。 */
 .submit :deep(.qsubmit-row > button) { flex-shrink: 0; white-space: nowrap; }

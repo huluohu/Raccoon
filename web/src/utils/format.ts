@@ -135,6 +135,7 @@ export const PLATFORM_TONE: Record<string, string> = {
   tencent: 'var(--text-3)',
   direct: 'var(--text-3)',
   generic: 'var(--text-3)',
+  webpage: 'var(--text-3)',
 }
 
 /** 平台品牌色块上的文字色（与 PLATFORM_TONE 逐个配对）。
@@ -168,6 +169,7 @@ export const PLATFORM_TEXT: Record<string, string> = {
   kuaishou: '快手',
   tencent: '腾讯视频',
   web: '通用网页',
+  webpage: '网页',
   direct: '直链',
   batch: '批量',
   telegram: 'Telegram',

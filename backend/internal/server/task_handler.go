@@ -152,8 +152,10 @@ func normalizeSubmitKind(kind string) (string, error) {
 		return task.KindQB, nil
 	case task.KindN115:
 		return task.KindN115, nil
+	case task.KindWebpage:
+		return task.KindWebpage, nil
 	default:
-		return "", httpx.Validation("任务通道只能是 download / qb / n115（留空=自动）")
+		return "", httpx.Validation("任务通道只能是 download / qb / n115 / webpage（留空=自动）")
 	}
 }
 
@@ -464,6 +466,7 @@ func (s *Server) handleTaskEvents(w http.ResponseWriter, r *http.Request) error 
 type parseReq struct {
 	URL   string `json:"url"`
 	Proxy string `json:"proxy,omitempty"`
+	Kind  string `json:"kind,omitempty"` // webpage=存网页预览
 }
 
 func (s *Server) handleParse(w http.ResponseWriter, r *http.Request) error {
@@ -496,7 +499,7 @@ func (s *Server) handleParse(w http.ResponseWriter, r *http.Request) error {
 	}
 	// 可用性检查与 Preview 同引擎口径：图片站走 gallery-dl，
 	// 只检 yt-dlp 会让「gallery-dl 缺失」的预览一路跑进 PARSE_FAILED 才暴露。
-	eng := s.tasks.Engines().EngineFor(strings.TrimSpace(req.URL))
+	eng := s.tasks.Engines().EngineForKind(strings.TrimSpace(req.Kind), strings.TrimSpace(req.URL))
 	if err := eng.Available(); err != nil {
 		return &httpx.Error{HTTP: http.StatusServiceUnavailable, Code: httpx.CodeNoEngine, Message: err.Error()}
 	}
@@ -507,7 +510,7 @@ func (s *Server) handleParse(w http.ResponseWriter, r *http.Request) error {
 	if err := ValidateProxyURL(req.Proxy); err != nil {
 		return httpx.Validation(err.Error())
 	}
-	pv, err := s.tasks.Preview(ctx, strings.TrimSpace(req.URL), strings.TrimSpace(req.Proxy))
+	pv, err := s.tasks.PreviewKind(ctx, strings.TrimSpace(req.Kind), strings.TrimSpace(req.URL), strings.TrimSpace(req.Proxy))
 	if err != nil {
 		return taskErrToHTTP(err)
 	}

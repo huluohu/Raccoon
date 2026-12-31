@@ -9,6 +9,7 @@ require (
 	golang.org/x/net v0.29.0
 	golang.org/x/sys v0.25.0
 	modernc.org/sqlite v1.28.0
+	nhooyr.io/websocket v1.8.11
 )
 
 require (
@@ -41,6 +42,5 @@ require (
 	modernc.org/opt v0.1.3 // indirect
 	modernc.org/strutil v1.1.3 // indirect
 	modernc.org/token v1.0.1 // indirect
-	nhooyr.io/websocket v1.8.11 // indirect
 	rsc.io/qr v0.2.0 // indirect
 )

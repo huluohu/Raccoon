@@ -28,6 +28,7 @@ const (
 	KindN115     = "n115"
 	KindAmule    = "amule" // ed2k 链接 → aMule 外部通道（docs/01 §5.8 同语义）
 	KindPost     = "postprocess"
+	KindWebpage  = "webpage" // 存网页（单 HTML/Markdown/截图三件套）
 )
 
 // Source 提交入口（单一任务系统：所有入口同队列同状态）。

@@ -282,6 +282,33 @@ function fileName(f: TaskFile): string {
   return parts[parts.length - 1] || f.path
 }
 
+/**
+ * 产物类型文案（按扩展名）：存网页的产物是 html/md/png，
+ * 只看文件名分不清哪个是正文、哪个是截图，补一枚小标注。
+ * 未收录的扩展名不编文案，返回空串不渲染。
+ */
+const FILE_KIND_TEXT: Record<string, string> = {
+  html: '网页',
+  htm: '网页',
+  md: '正文',
+  markdown: '正文',
+  png: '截图',
+  jpg: '图片',
+  jpeg: '图片',
+  webp: '图片',
+  mp4: '视频',
+  mkv: '视频',
+  mp3: '音频',
+  m4a: '音频',
+}
+function fileKindText(f: TaskFile): string {
+  const ext = fileName(f).split('.').pop()?.toLowerCase() ?? ''
+  return FILE_KIND_TEXT[ext] ?? ''
+}
+
+/** 存网页任务没有清晰度概念，概览里不占那一行。 */
+const isWebpage = computed(() => props.task.kind === 'webpage' || props.task.platform === 'webpage')
+
 const generatingSummary = ref(false)
 
 async function onGenerateTaskSummary() {
@@ -316,9 +343,11 @@ async function onGenerateTaskSummary() {
         <dt>状态</dt>
         <dd><StatusDot :status="task.status" /></dd>
         <dt>平台</dt>
-        <dd><PlatformBadge :platform="task.platform" /></dd>
-        <dt>清晰度</dt>
-        <dd class="tnum">{{ task.quality }}</dd>
+        <dd><PlatformBadge :platform="task.platform" :kind="task.kind" /></dd>
+        <template v-if="!isWebpage">
+          <dt>清晰度</dt>
+          <dd class="tnum">{{ task.quality }}</dd>
+        </template>
         <dt>引擎</dt>
         <dd>{{ engineText }}</dd>
         <!-- 走了哪条路（docs/15 §3.7）：磁力/种子任务可能经历「115 优先 → 转 qB」，
@@ -378,7 +407,18 @@ async function onGenerateTaskSummary() {
       <ul v-if="files.length" class="td-files">
         <li v-for="f in files" :key="f.id">
           <span class="td-file-name" :title="f.path">{{ fileName(f) }}</span>
+          <span v-if="fileKindText(f)" class="td-file-kind">{{ fileKindText(f) }}</span>
           <span class="tnum td-file-size">{{ formatBytes(f.size) }}</span>
+          <!-- 产物下载：走媒体库同一条 /files/{id}/download，扩展名不设限——
+               存网页的 html/md/png 与视频产物一样能直接下回来。 -->
+          <a
+            class="td-file-dl"
+            :href="api.fileDownloadUrl(f.id)"
+            download
+            :aria-label="`下载文件 ${fileName(f)}`"
+          >
+            下载
+          </a>
           <!-- 删文件与删任务分离：这里只删这个产物（磁盘 + 索引），任务记录保留。 -->
           <button
             type="button"
@@ -604,10 +644,34 @@ async function onGenerateTaskSummary() {
   gap: 10px;
 }
 .td-file-name {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-1);
+}
+.td-file-kind {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: var(--font-caption);
+}
+/* 下载链接与删除按钮同级排布：下载是主动作，颜色比删除深一档。 */
+.td-file-dl {
+  flex-shrink: 0;
+  padding: 0 2px;
+  font-size: var(--font-aux);
+  color: var(--text-2);
+  text-decoration: none;
+  border-radius: var(--radius-ctrl);
+}
+.td-file-dl:hover,
+.td-file-dl:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
 }
 .td-file-size {
   color: var(--text-3);

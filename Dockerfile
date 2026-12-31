@@ -82,6 +82,70 @@ RUN set -e; \
     find / -xdev -newer /tmp/.ts -exec touch -h -d @946684800 {} + 2>/dev/null || true; \
     rm -f /tmp/.ts
 
+# Chrome headless-shell 运行时库（「存网页」引擎渲染/截图用）。
+# 只装 headless-shell 实际链接+dlopen 的库（readelf 实测 NEEDED + deb.deps）；
+# 官方 deb.deps 里的 libgtk-3-0 是完整 Chrome 的依赖（闭包 +154MB），
+# headless-shell 不链接，不装。放在基础 apt 层之后、常升级引擎之前：
+# 体积大变更少，升级 yt-dlp 不重下这 132MB zip。
+RUN set -e; \
+    touch /tmp/.ts; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 libcairo2 \
+      libcups2 libdbus-1-3 libdrm2 libexpat1 libfontconfig1 libgbm1 \
+      libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 libpangocairo-1.0-0 \
+      libudev1 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 \
+      libxfixes3 libxkbcommon0 libxrandr2 libxshmfence1; \
+    rm -rf /var/lib/apt/lists/*; \
+    rm -f /var/cache/apt/pkgcache.bin /var/cache/apt/srcpkgcache.bin; \
+    rm -f /var/log/apt/history.log /var/log/apt/term.log /var/log/dpkg.log; \
+    rm -f /var/log/alternatives.log /var/cache/ldconfig/aux-cache; \
+    find / -xdev -newer /tmp/.ts -exec touch -h -d @946684800 {} + 2>/dev/null || true; \
+    rm -f /tmp/.ts
+
+# Chrome headless-shell（「存网页」渲染内核，双架构官方包）。
+# 软链可用：Chrome 按 /proc/self/exe 真路径找同目录 .pak/.so。
+# locales 只留 en-US/zh-CN/zh-TW（全量 53MB，页面渲染用不到其余语言包）。
+ARG TARGETARCH
+ARG CHROME_VERSION=159.0.8154.112
+RUN set -e; \
+    touch /tmp/.ts; \
+    case "${TARGETARCH}" in \
+         amd64) CH_AR=linux64 ;; \
+         arm64) CH_AR=linux-arm64 ;; \
+         *) echo "不支持的架构: ${TARGETARCH}"; exit 1 ;; \
+    esac; \
+    curl -fsSL --retry 4 --retry-delay 10 --retry-all-errors -o /tmp/chs.zip \
+      "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/${CH_AR}/chrome-headless-shell-${CH_AR}.zip"; \
+    python3 -c "import zipfile; zipfile.ZipFile('/tmp/chs.zip').extractall('/opt')"; \
+    mv "/opt/chrome-headless-shell-${CH_AR}" /opt/chrome-headless-shell; \
+    chmod 0755 /opt/chrome-headless-shell/chrome-headless-shell; \
+    find /opt/chrome-headless-shell/locales -name '*.pak' \
+      ! -name 'en-US.pak' ! -name 'zh-CN.pak' ! -name 'zh-TW.pak' -delete; \
+    ln -s /opt/chrome-headless-shell/chrome-headless-shell /usr/local/bin/chrome-headless-shell; \
+    rm -f /tmp/chs.zip; \
+    chrome-headless-shell --version; \
+    chrome-headless-shell --no-sandbox --disable-gpu \
+      --user-data-dir=/tmp/chs-smoke --dump-dom about:blank >/dev/null; \
+    rm -rf /tmp/chs-smoke; \
+    find / -xdev -newer /tmp/.ts -exec touch -h -d @946684800 {} + 2>/dev/null || true; \
+    rm -f /tmp/.ts
+
+# 中文字体：单文件 Noto Sans CJK SC Regular（15.7MB），不用 apt 的
+# fonts-noto-cjk（安装 89MB，含四语种双字重）。粗体由 Chrome 合成。
+# 不跑 fc-cache：缓存嵌时间戳破坏层确定性；运行时 fontconfig 首扫自动建缓存。
+ARG NOTO_CJK_COMMIT=f8d157532fbfaeda587e826d4cd5b21a49186f7c
+RUN set -e; \
+    touch /tmp/.ts; \
+    mkdir -p /usr/local/share/fonts; \
+    curl -fsSL --retry 4 --retry-delay 10 --retry-all-errors \
+      -o /usr/local/share/fonts/NotoSansCJKsc-Regular.otf \
+      "https://github.com/notofonts/noto-cjk/raw/${NOTO_CJK_COMMIT}/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf"; \
+    HOME=/tmp fc-match ":lang=zh" | grep -i "Noto Sans CJK"; \
+    rm -rf /tmp/.cache; \
+    find / -xdev -newer /tmp/.ts -exec touch -h -d @946684800 {} + 2>/dev/null || true; \
+    rm -f /tmp/.ts
+
 # 静态 ffmpeg：按目标架构选包（amd64→linux64 / arm64→linuxarm64）
 # ffmpeg 用 yt-dlp 社区的静态构建而非 Debian 包（2026-10-25 瘦身）：
 # Debian 的 ffmpeg 会拖入 libgl1→mesa→libllvm15（109MB）+libz3（21MB）+mesa-dri（23MB)
@@ -149,6 +213,24 @@ RUN set -e; \
     # 触碰文件时间救不了已编译进头里的值——PIP_NO_COMPILE 拦截生成，这里再兜底
     # 删除任何残余，保证层内无不确定性载体。
     find /usr/local/lib/python3.11 -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true; \
+    find / -xdev -newer /tmp/.ts -exec touch -h -d @946684800 {} + 2>/dev/null || true; \
+    rm -f /tmp/.ts
+
+# monolith：网页内联为单文件 HTML（「存网页」引擎，双架构单二进制，
+# 只依赖 libc/libm/libgcc_s，基础镜像自带）。
+ARG MONOLITH_VERSION=2.12.0
+RUN set -e; \
+    touch /tmp/.ts; \
+    case "${TARGETARCH}" in \
+         amd64) MO_ASSET=monolith-cli-linux-x86_64 ;; \
+         arm64) MO_ASSET=monolith-cli-linux-aarch64 ;; \
+         *) echo "不支持的架构: ${TARGETARCH}"; exit 1 ;; \
+    esac; \
+    curl -fsSL --retry 4 --retry-delay 10 --retry-all-errors \
+      -o /usr/local/bin/monolith \
+      "https://github.com/Y2Z/monolith/releases/download/v${MONOLITH_VERSION}/${MO_ASSET}"; \
+    chmod 0755 /usr/local/bin/monolith; \
+    monolith --version; \
     find / -xdev -newer /tmp/.ts -exec touch -h -d @946684800 {} + 2>/dev/null || true; \
     rm -f /tmp/.ts
 
