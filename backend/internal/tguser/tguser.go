@@ -481,20 +481,42 @@ func (m *Manager) DownloadPost(ctx context.Context, channel string, postID int, 
 			return fmt.Errorf("帖子 %s/%d 不存在或账号无权查看", channel, postID)
 		}
 		dl := downloader.NewDownloader()
+		// 先把全部媒体分类：链接预览封面图不是帖子媒体本体。短剧类频道
+		// 常见「封面图 + 外链观看」帖，旧逻辑把预览图下下来就报完成，
+		// 用户拿到一张 jpg 还以为视频丢了（2026-12-31 实测两帖）。
+		type item struct {
+			msg  *tg.Message
+			info mediaInfo
+		}
+		var items []item
+		var previewURL string
+		for _, msg := range msgs {
+			for _, info := range mediaInfos(msg) {
+				if info.preview {
+					if previewURL == "" {
+						previewURL = info.previewURL
+					}
+					continue
+				}
+				items = append(items, item{msg, info})
+			}
+		}
+		if len(items) == 0 {
+			if previewURL != "" {
+				return fmt.Errorf("该帖子只有链接预览封面图，没有可下载的媒体本体；内容在外链 %s，请直接提交该链接下载", previewURL)
+			}
+			return fmt.Errorf("该帖子没有可下载的媒体（纯文本或媒体形态不支持）")
+		}
 		// 总大小上报：Telegram 元数据自带每个媒体的真实大小（组图累加），
 		// 不报上去前端只能渲染「大小未知」的不确定动画进度条。
 		var total int64
-		for _, msg := range msgs {
-			if _, _, size, ok := mediaLocation(msg); ok {
-				total += size
-			}
+		for _, it := range items {
+			total += it.info.size
 		}
 		var downloaded int64
-		for i, msg := range msgs {
-			loc, ext, size, ok := mediaLocation(msg)
-			if !ok {
-				continue
-			}
+		for i, it := range items {
+			msg, info := it.msg, it.info
+			loc, ext, size := info.loc, info.ext, info.size
 			title := postTitle(msg, channel, postID)
 			name := nameFor(title, i, ext)
 			path := filepath.Join(destDir, name)
@@ -516,15 +538,18 @@ func (m *Manager) DownloadPost(ctx context.Context, channel string, postID int, 
 			if cerr != nil {
 				return cerr
 			}
-			st, _ := os.Stat(path)
-			sz := size
-			if st != nil {
-				sz = st.Size()
+			st, serr := os.Stat(path)
+			if serr != nil {
+				return serr
+			}
+			sz := st.Size()
+			// 完整性校验：元数据给了真实大小，落盘字节对不上就是截断/
+			// 拿错文件，不许标完成。旧逻辑无条件接受，短文件也报 done。
+			if sz == 0 || (size > 0 && sz != size) {
+				_ = os.Remove(path)
+				return fmt.Errorf("下载不完整：%s 应为 %d 字节，实际 %d 字节，已删除残文件，请重试", name, size, sz)
 			}
 			out = append(out, PostMedia{Path: path, Size: sz, Title: title})
-		}
-		if len(out) == 0 {
-			return fmt.Errorf("该帖子没有可下载的媒体（纯文本或媒体形态不支持）")
 		}
 		return nil
 	})
@@ -584,7 +609,9 @@ func fetchPostMessages(ctx context.Context, api *tg.Client, ch *tg.Channel, post
 	}
 	near, err := get(ids)
 	if err != nil {
-		return main, nil // 组图扩展失败不拖垮主帖
+		// 相册扩展失败不能静默只下主帖：封面图在主帖、视频在同组时，
+		// 只下主帖就是「完成但没视频」。明确失败让用户重试。
+		return nil, fmt.Errorf("读取相册其余媒体失败（不完整下载已阻止，请重试）: %w", err)
 	}
 	all := main
 	for _, mm := range near {
@@ -603,29 +630,42 @@ func fetchPostMessages(ctx context.Context, api *tg.Client, ch *tg.Channel, post
 	return all, nil
 }
 
-// mediaLocation 提取媒体下载位置、扩展名与大小。
-func mediaLocation(msg *tg.Message) (tg.InputFileLocationClass, string, int64, bool) {
-	// 网页预览里嵌的图/视频同样是可下载媒体。
+// mediaInfo 一条消息里的一个可下载媒体（或链接预览标记）。
+type mediaInfo struct {
+	loc        tg.InputFileLocationClass
+	ext        string
+	size       int64
+	kind       string // video/image/audio/file
+	preview    bool   // 链接预览封面图：不是媒体本体，不许冒充下载完成
+	previewURL string // 预览指向的外链（报错引导用）
+}
+
+// mediaInfos 提取消息的全部媒体。相册每条消息各一份；动态照片
+// （photo.video_sizes）图和视频都给；链接预览只有封面图时标 preview，
+// 由调用方决定报错，绝不把封面图当成帖子媒体下完报 done。
+func mediaInfos(msg *tg.Message) []mediaInfo {
 	if wp, ok := msg.Media.(*tg.MessageMediaWebPage); ok {
-		if page, ok := wp.Webpage.(*tg.WebPage); ok {
-			inner := &tg.Message{}
-			switch {
-			case page.Document != nil:
-				inner.Media = &tg.MessageMediaDocument{Document: page.Document}
-			case page.Photo != nil:
-				inner.Media = &tg.MessageMediaPhoto{Photo: page.Photo}
-			default:
-				return nil, "", 0, false
-			}
-			return mediaLocation(inner)
+		page, ok := wp.Webpage.(*tg.WebPage)
+		if !ok {
+			return nil
 		}
-		return nil, "", 0, false
+		if page.Document != nil {
+			// 预览里嵌的真实媒体文件（如外站视频的直达 document）。
+			inner := &tg.Message{Media: &tg.MessageMediaDocument{Document: page.Document}}
+			return mediaInfos(inner)
+		}
+		// 只有预览封面图/嵌入播放器：内容本体在外链，不在帖子里。
+		url := page.URL
+		if url == "" {
+			url = page.EmbedURL
+		}
+		return []mediaInfo{{preview: true, previewURL: url, kind: "image"}}
 	}
 	switch media := msg.Media.(type) {
 	case *tg.MessageMediaPhoto:
 		photo, ok := media.Photo.(*tg.Photo)
 		if !ok {
-			return nil, "", 0, false
+			return nil
 		}
 		best := ""
 		bestSize := -1
@@ -642,16 +682,36 @@ func mediaLocation(msg *tg.Message) (tg.InputFileLocationClass, string, int64, b
 			}
 		}
 		if best == "" {
-			return nil, "", 0, false
+			return nil
 		}
-		return &tg.InputPhotoFileLocation{
-			ID: photo.ID, AccessHash: photo.AccessHash,
-			FileReference: photo.FileReference, ThumbSize: best,
-		}, ".jpg", int64(bestSize), true
+		out := []mediaInfo{{
+			loc: &tg.InputPhotoFileLocation{
+				ID: photo.ID, AccessHash: photo.AccessHash,
+				FileReference: photo.FileReference, ThumbSize: best,
+			},
+			ext: ".jpg", size: int64(bestSize), kind: "image",
+		}}
+		// 动态照片的视频部分：只下 jpg 等于把视频丢了。
+		var vBest *tg.VideoSize
+		for _, vs := range photo.VideoSizes {
+			if v, ok := vs.(*tg.VideoSize); ok && (vBest == nil || v.Size > vBest.Size) {
+				vBest = v
+			}
+		}
+		if vBest != nil && vBest.Type != "" {
+			out = append(out, mediaInfo{
+				loc: &tg.InputPhotoFileLocation{
+					ID: photo.ID, AccessHash: photo.AccessHash,
+					FileReference: photo.FileReference, ThumbSize: vBest.Type,
+				},
+				ext: ".mp4", size: int64(vBest.Size), kind: "video",
+			})
+		}
+		return out
 	case *tg.MessageMediaDocument:
 		doc, ok := media.Document.(*tg.Document)
 		if !ok {
-			return nil, "", 0, false
+			return nil
 		}
 		ext := extFromMime(doc.MimeType)
 		for _, a := range doc.Attributes {
@@ -664,12 +724,24 @@ func mediaLocation(msg *tg.Message) (tg.InputFileLocationClass, string, int64, b
 		if ext == "" {
 			ext = ".bin"
 		}
-		return &tg.InputDocumentFileLocation{
-			ID: doc.ID, AccessHash: doc.AccessHash,
-			FileReference: doc.FileReference,
-		}, ext, doc.Size, true
+		kind := "file"
+		switch {
+		case strings.HasPrefix(doc.MimeType, "video/"):
+			kind = "video"
+		case strings.HasPrefix(doc.MimeType, "image/"):
+			kind = "image"
+		case strings.HasPrefix(doc.MimeType, "audio/"):
+			kind = "audio"
+		}
+		return []mediaInfo{{
+			loc: &tg.InputDocumentFileLocation{
+				ID: doc.ID, AccessHash: doc.AccessHash,
+				FileReference: doc.FileReference,
+			},
+			ext: ext, size: doc.Size, kind: kind,
+		}}
 	}
-	return nil, "", 0, false
+	return nil
 }
 
 func extFromMime(mime string) string {

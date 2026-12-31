@@ -124,3 +124,15 @@ func TestResolveTelegramViaTestServer(t *testing.T) {
 		t.Errorf("非 TG 链接期望 ErrNotTelegram，实际 %v", err)
 	}
 }
+
+func TestTelegramParseEmbedDocumentWrap(t *testing.T) {
+	// 视频以文件形态发送：embed 只有 document_wrap 直链，也要抓到。
+	page := `<div data-post="chan/2"></div><a class="tgme_widget_message_document_wrap" href="https://cdn1.telesco.pe/file/ep1.mp4"><div class="tgme_widget_message_document">ep1.mp4</div></a>`
+	res, err := telegramParseEmbed(page, "chan", "2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.MediaURLs) != 1 || res.MediaURLs[0] != "https://cdn1.telesco.pe/file/ep1.mp4" {
+		t.Fatalf("document 直链未抓到: %v", res.MediaURLs)
+	}
+}

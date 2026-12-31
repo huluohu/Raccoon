@@ -119,6 +119,8 @@ var (
 	tgVideoRe   = regexp.MustCompile(`<video[^>]+src="([^"]+)"[^>]*class="tgme_widget_message_video`)
 	tgVideoRe2  = regexp.MustCompile(`class="tgme_widget_message_video[^"]*"[^>]*src="([^"]+)"`)
 	tgPhotoRe   = regexp.MustCompile(`tgme_widget_message_photo_wrap[^>]*background-image:url\('([^']+)'\)`)
+	tgDocRe     = regexp.MustCompile(`<a[^>]+class="tgme_widget_message_document_wrap[^"]*"[^>]+href="([^"]+)"`)
+	tgDocRe2    = regexp.MustCompile(`<a[^>]+href="([^"]+)"[^>]+class="tgme_widget_message_document_wrap`)
 	tgThumbRe   = regexp.MustCompile(`tgme_widget_message_video_thumb[^>]*background-image:url\('([^']+)'\)`)
 	tgTextRe    = regexp.MustCompile(`(?s)tgme_widget_message_text[^>]*>(.*?)</div>`)
 	tgOwnerRe   = regexp.MustCompile(`(?s)tgme_widget_message_owner_name[^>]*>(?:<span[^>]*>)?(.*?)(?:</span>)?</a>`)
@@ -158,6 +160,13 @@ func telegramParseEmbed(page, channel, postID string) (*Resolution, error) {
 	}
 	for _, m := range tgPhotoRe.FindAllStringSubmatch(page, -1) {
 		media = append(media, html.UnescapeString(m[1]))
+	}
+	// 视频以文件形态发送时 embed 给 document_wrap 直链；不抓它，
+	// 公开页路线会误报无媒体（链接预览图不在此列，不冒充媒体）。
+	for _, re := range []*regexp.Regexp{tgDocRe, tgDocRe2} {
+		for _, m := range re.FindAllStringSubmatch(page, -1) {
+			media = append(media, html.UnescapeString(m[1]))
+		}
 	}
 	media = dedupeStrings(media)
 	if len(media) == 0 {

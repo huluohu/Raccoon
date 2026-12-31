@@ -3,6 +3,7 @@ package tguser
 import (
 	"context"
 	"errors"
+	"github.com/gotd/td/tg"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,5 +161,52 @@ func TestWaitFirstQR(t *testing.T) {
 	m.waitFirstQR(10 * time.Second)
 	if d := time.Since(start); d > time.Second {
 		t.Fatalf("出错后应立即返回，实际等了 %v", d)
+	}
+}
+
+func TestMediaInfosWebPagePreviewOnly(t *testing.T) {
+	// 短剧频道「封面图+外链观看」帖：只有链接预览图，必须标 preview，
+	// 不许当媒体本体下载完成（2026-12-31 两帖只下到 jpg 报 done）。
+	msg := &tg.Message{Media: &tg.MessageMediaWebPage{Webpage: &tg.WebPage{
+		URL:   "https://example.com/video/1",
+		Photo: &tg.Photo{ID: 1, Sizes: []tg.PhotoSizeClass{&tg.PhotoSize{Type: "x", Size: 162784}}},
+	}}}
+	infos := mediaInfos(msg)
+	if len(infos) != 1 || !infos[0].preview || infos[0].previewURL != "https://example.com/video/1" {
+		t.Fatalf("预览图应标 preview 并带外链: %+v", infos)
+	}
+}
+
+func TestMediaInfosWebPageDocumentIsReal(t *testing.T) {
+	msg := &tg.Message{Media: &tg.MessageMediaWebPage{Webpage: &tg.WebPage{
+		URL:      "https://example.com/v",
+		Document: &tg.Document{ID: 2, MimeType: "video/mp4", Size: 12345},
+	}}}
+	infos := mediaInfos(msg)
+	if len(infos) != 1 || infos[0].preview || infos[0].kind != "video" || infos[0].ext != ".mp4" || infos[0].size != 12345 {
+		t.Fatalf("预览内嵌 document 应为真实视频: %+v", infos)
+	}
+}
+
+func TestMediaInfosPhotoWithVideoSizes(t *testing.T) {
+	msg := &tg.Message{Media: &tg.MessageMediaPhoto{Photo: &tg.Photo{
+		ID:         3,
+		Sizes:      []tg.PhotoSizeClass{&tg.PhotoSize{Type: "y", Size: 1000}},
+		VideoSizes: []tg.VideoSizeClass{&tg.VideoSize{Type: "v", Size: 5000}},
+	}}}
+	infos := mediaInfos(msg)
+	if len(infos) != 2 || infos[0].ext != ".jpg" || infos[1].ext != ".mp4" || infos[1].kind != "video" {
+		t.Fatalf("动态照片应图+视频都给: %+v", infos)
+	}
+}
+
+func TestMediaInfosVideoDocument(t *testing.T) {
+	msg := &tg.Message{Media: &tg.MessageMediaDocument{Document: &tg.Document{
+		ID: 4, MimeType: "video/mp4", Size: 999,
+		Attributes: []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: "ep1.mp4"}},
+	}}}
+	infos := mediaInfos(msg)
+	if len(infos) != 1 || infos[0].kind != "video" || infos[0].size != 999 {
+		t.Fatalf("视频 document 分类错: %+v", infos)
 	}
 }
