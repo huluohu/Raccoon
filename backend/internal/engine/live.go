@@ -14,6 +14,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -152,20 +153,20 @@ func (e *LiveEngine) Download(ctx context.Context, rawURL string, opts DownloadO
 			}
 			return resolve.ResolveHuyaStream(ctx, roomID, maxBitrate, hc)
 		}
-		offline, segErr := e.recordSegment(ctx, room, opts, segSec, path, totalBytes, onProgress, reresolve)
-		if st, serr := os.Stat(path); serr != nil || st.Size() == 0 {
-			// 转封装失败时原件是同名 .flv，同样计入成品。
-			path = strings.TrimSuffix(path, ".mkv") + ".flv"
+		paths, offline, segErr := e.recordSegment(ctx, room, opts, segSec, path, totalBytes, onProgress, reresolve)
+		segFiles := 0
+		for _, p := range paths {
+			if st, serr := os.Stat(p); serr == nil && st.Size() > 0 {
+				files = append(files, DownloadedFile{Path: p, Size: st.Size()})
+				totalBytes += st.Size()
+				segFiles++
+			}
 		}
-		if st, serr := os.Stat(path); serr == nil && st.Size() > 0 {
-			files = append(files, DownloadedFile{Path: path, Size: st.Size()})
-			totalBytes += st.Size()
+		if segFiles > 0 {
 			part++
 			if onProgress != nil {
 				onProgress(Progress{Percent: -1, Downloaded: totalBytes})
 			}
-		} else {
-			_ = os.Remove(path) // 空段不留垃圾
 		}
 		if ctx.Err() != nil {
 			return filesOrNil(files), ctx.Err()
@@ -215,7 +216,7 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // 弄崩（2026-12-31 实测段碎成 ~10s 一片）。改 chunk 模式：ffmpeg 提前
 // 退出就在本段内换 CDN 节点/重新取流续下一 chunk，段末 concat 成一个
 // 完整分段。返回 offline=true 表示续录探活发现已下播（本段照常收尾）。
-func (e *LiveEngine) recordSegment(ctx context.Context, room *resolve.LiveRoom, opts DownloadOpts, segSec int, path string, baseBytes int64, onProgress func(Progress), reresolve func() (*resolve.LiveRoom, error)) (bool, error) {
+func (e *LiveEngine) recordSegment(ctx context.Context, room *resolve.LiveRoom, opts DownloadOpts, segSec int, path string, baseBytes int64, onProgress func(Progress), reresolve func() (*resolve.LiveRoom, error)) ([]string, bool, error) {
 	deadline := time.Now().Add(time.Duration(segSec) * time.Second)
 	var chunks []string
 	var chunkBytes int64
@@ -278,45 +279,78 @@ func (e *LiveEngine) recordSegment(ctx context.Context, room *resolve.LiveRoom, 
 	}
 	if len(chunks) == 0 {
 		if lastErr != nil {
-			return offline, lastErr
+			return nil, offline, lastErr
 		}
-		return offline, fmt.Errorf("直播段无数据")
+		return nil, offline, fmt.Errorf("直播段无数据")
 	}
-	// 段末拼装：单 chunk 直接转封装，多 chunk concat（时间戳由 concat 顺延）。
-	if len(chunks) == 1 {
+	// 段末拼装：chunk 转 mpegts 后字节拼接再转 mkv。concat demuxer 遇
+	// chunk 边界截断 GOP 会静默截断丢内容（虎牙实测 23MB→6MB），TS 拼接
+	// 对时间戳不连续容忍度高（实测时长/体积完整）。
+	var tss []string
+	var tsBytes int64
+	var keep []string
+	for i, c := range chunks {
+		ts := fmt.Sprintf("%s.chunk%03d.ts", path, i+1)
 		remux := []string{"-hide_banner", "-loglevel", "error", "-nostdin",
-			"-i", chunks[0], "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
-			"-f", "matroska", "-y", path}
+			"-i", c, "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
+			"-bsf:v", "h264_mp4toannexb", "-f", "mpegts", "-y", ts}
 		if rerr := RunCmd(context.Background(), e.ffmpeg, remux, nil, opts.SaveDir); rerr == nil {
-			_ = os.Remove(chunks[0])
-		} else {
-			_ = os.Rename(chunks[0], strings.TrimSuffix(path, ".mkv")+".flv")
+			if st, serr := os.Stat(ts); serr == nil && st.Size() > 0 {
+				tss = append(tss, ts)
+				tsBytes += st.Size()
+				_ = os.Remove(c)
+				continue
+			}
 		}
-		return offline, nil
+		// 转 TS 失败的 chunk 原样保留交付，不丢内容。
+		k := fmt.Sprintf("%s-%02d.flv", strings.TrimSuffix(path, ".mkv"), i+1)
+		_ = os.Rename(c, k)
+		keep = append(keep, k)
 	}
-	listPath := path + ".concat.txt"
-	var sb strings.Builder
-	for _, c := range chunks {
-		sb.WriteString("file '" + strings.ReplaceAll(filepath.Base(c), "'", "'\\''") + "'\n")
+	if len(tss) == 0 {
+		return keep, offline, nil
 	}
-	if werr := os.WriteFile(listPath, []byte(sb.String()), 0o644); werr != nil {
-		return offline, werr
+	merged := path + ".merged.ts"
+	if err := concatFiles(merged, tss); err != nil {
+		return append(keep, tss...), offline, nil
 	}
-	defer os.Remove(listPath)
-	concat := []string{"-hide_banner", "-loglevel", "error", "-nostdin",
-		"-f", "concat", "-safe", "0", "-i", filepath.Base(listPath),
-		"-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
+	for _, ts := range tss {
+		_ = os.Remove(ts)
+	}
+	remux := []string{"-hide_banner", "-loglevel", "error", "-nostdin",
+		"-i", merged, "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
 		"-f", "matroska", "-y", path}
-	if cerr := RunCmd(context.Background(), e.ffmpeg, concat, nil, opts.SaveDir); cerr != nil {
-		// 拼装失败不丢内容：chunk 改名成 partNNN-1.flv 等交付（Download 按同名 flv 兜底只认一件，
-		// 故把最大 chunk 放同名位置，其余保留原名待人工合并——如实报错）。
-		_ = os.Rename(chunks[0], strings.TrimSuffix(path, ".mkv")+".flv")
-		return offline, fmt.Errorf("分段拼装失败，chunk 已保留: %w", cerr)
+	rerr := RunCmd(context.Background(), e.ffmpeg, remux, nil, opts.SaveDir)
+	if st, serr := os.Stat(path); rerr == nil && serr == nil && st.Size() >= tsBytes*8/10 {
+		_ = os.Remove(merged)
+		return append([]string{path}, keep...), offline, nil
 	}
-	for _, c := range chunks {
-		_ = os.Remove(c)
+	// 转封装失败/缩水：保留 TS 合并件交付，不丢内容。
+	_ = os.Remove(path)
+	tsOut := strings.TrimSuffix(path, ".mkv") + ".ts"
+	_ = os.Rename(merged, tsOut)
+	return append([]string{tsOut}, keep...), offline, nil
+}
+
+// concatFiles 字节拼接多个文件到 dst。
+func concatFiles(dst string, srcs []string) error {
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
 	}
-	return offline, nil
+	defer out.Close()
+	for _, src := range srcs {
+		in, err := os.Open(src)
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(out, in); err != nil {
+			in.Close()
+			return err
+		}
+		in.Close()
+	}
+	return nil
 }
 
 // recordChunk ffmpeg 拉一个 chunk（最长 remain 秒）；进度按文件大小轮询。
