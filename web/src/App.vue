@@ -11,7 +11,7 @@
 // 视觉方向（docs/07 §2 四套浣熊主题）：
 //   侧导航是结构色的大面积载体——深底控制台骨架，内容区留白；
 //   页面标题归属视图层 PageHeader（眉题 + 大标题是页面构图的一部分），顶栏不重复。
-//   强调色只落在：当前导航项 / 顶栏提交按钮 / 实时状态，全屏克制使用。
+//   强调色只落在：当前导航项 / 主行动按钮 / 实时状态，全屏克制使用。
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useGlobalShortcuts } from '@/composables/useShortcuts'
@@ -19,11 +19,9 @@ import { useUiStore, type ThemeId } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import { useTasksStore } from '@/stores/tasks'
 import { useNotificationsStore } from '@/stores/notifications'
-import { useToastStore } from '@/stores/toast'
 import Login from '@/views/Login.vue'
 import Setup from '@/views/Setup.vue'
 import NotifCenter from '@/components/shell/NotifCenter.vue'
-import QuickSubmit from '@/components/shell/QuickSubmit.vue'
 import AboutDialog from '@/components/shell/AboutDialog.vue'
 import RemotePairModal from '@/components/shell/RemotePairModal.vue'
 import DesktopPet from '@/components/raccoon/DesktopPet.vue'
@@ -35,7 +33,6 @@ const ui = useUiStore()
 const auth = useAuthStore()
 const tasks = useTasksStore()
 const notif = useNotificationsStore()
-const toast = useToastStore()
 const router = useRouter()
 const route = useRoute()
 
@@ -44,8 +41,6 @@ const route = useRoute()
 // 「任何页面都至少能用全局键」——否则快捷键只在下载页有效。
 useGlobalShortcuts()
 
-const quickUrl = ref('')
-const quickErr = ref('')
 /** 768–1023 抽屉态：侧导航收进抽屉时的开合。 */
 const navOpen = ref(false)
 const aboutRef = ref<InstanceType<typeof AboutDialog> | null>(null)
@@ -152,43 +147,6 @@ watch(
   },
 )
 
-async function quickSubmit(target: string) {
-  if (!target) return
-  quickErr.value = ''
-  try {
-    await tasks.submit(target)
-    quickUrl.value = ''
-    // 单条与批量同规格的回执：顶栏提交后用户可能停留在任意页面，
-    // 任务列表不一定可见，没有 toast 就像「按了没反应」。
-    toast.success('已加入下载队列')
-  } catch (e) {
-    quickErr.value = e instanceof Error ? e.message : '提交失败'
-  }
-}
-
-/**
- * QuickSubmit 组件抛来的提交意图。
- * 组件已经做过格式校验 + 分享文案提取（value 是规范化后的纯链接），
- * 直接用它提交，不要再读 quickUrl.value——那是原始输入，可能带着一整段分享文案。
- */
-async function onQuickSubmit(value: string) {
-  await quickSubmit(value)
-}
-
-/** 批量提交（多链接粘贴）：走 store 的批量接口，回执汇总一次 toast。 */
-async function onQuickSubmitBatch(urls: string[]) {
-  quickErr.value = ''
-  try {
-    const res = await tasks.submitBatch(urls.map((url) => ({ url })))
-    quickUrl.value = ''
-    const okN = res.data.length
-    const dupN = res.conflicts.length
-    toast.success(dupN > 0 ? `批量提交：${okN} 个入队，${dupN} 个已存在跳过` : `批量提交：${okN} 个任务已入队`)
-  } catch (e) {
-    quickErr.value = e instanceof Error ? e.message : '批量提交失败'
-  }
-}
-
 // 会话进入 ready 是「开始拉数据 + 建 SSE」的唯一起点。
 // 不能只在 onMounted 里判断一次：首屏若落在登录页，bootstrap() 返回 login，
 // 用户手动登录后 phase 才变 ready，那时的 onMounted 早已跑完，SSE 永远连不上。
@@ -246,11 +204,17 @@ onUnmounted(() => {
   <!-- 主题属性由 watch 写到 <html> 上（见上方 ui.theme 的 watch），
        这里不再重复挂 :data-theme——浮层 Teleport 到 body，挂在这层管不到它们。 -->
   <div class="app">
-    <!-- 会话 gate（后端 428/401 语义的前端落点）：
+    <!-- 会话 gate（后端 428/401 语义的前端落点），三态严格分开：
+         booting（session 检查中）→ 加载占位，绝不渲染登录表单，
+         否则已登录用户每次刷新都会先闪一下登录页；
          未初始化 → 初始化向导（方案 §3 /setup「向导表单」）；
-         未登录 → 登录页；就绪才渲染主界面。 -->
-    <Setup v-if="auth.phase === 'setup'" />
-    <Login v-else-if="auth.phase !== 'ready'" />
+         确认未登录 → 登录页；就绪才渲染主界面。 -->
+    <div v-if="auth.phase === 'booting'" class="boot-splash" role="status" aria-label="正在加载">
+      <RaccoonLogo :size="44" />
+      <span class="boot-spinner" aria-hidden="true" />
+    </div>
+    <Setup v-else-if="auth.phase === 'setup'" />
+    <Login v-else-if="auth.phase === 'login'" />
     <template v-else>
       <!-- 768–1023：侧导航收进抽屉，这里只放触发按钮（≥1024 隐藏） -->
       <button
@@ -326,14 +290,8 @@ onUnmounted(() => {
         <header class="topbar">
           <!-- 与 .content-inner 同款居中容器：顶栏首元素与内容区左缘对齐
                （超宽屏下 content-inner 居中收缩，顶栏若不受同样约束，
-               搜索框和下面卡片的左边界会错开——实测踩过）。 -->
+               顶栏元素和下面卡片的边界会错开——实测踩过）。 -->
           <div class="topbar-inner">
-            <QuickSubmit
-              v-model="quickUrl"
-              :error="quickErr"
-              @submit="onQuickSubmit"
-              @submit-batch="onQuickSubmitBatch"
-            />
             <div class="topbar-right">
               <span v-if="tasks.warning" class="topbar-warn" :title="tasks.warning">{{ tasks.warning }}</span>
               <span class="conn topbar-conn" :class="tasks.connected ? 'on' : 'off'" :title="tasks.connected ? '实时连接正常' : '实时连接断开，正在重连'">
@@ -474,6 +432,32 @@ onUnmounted(() => {
   background: var(--bg);
   color: var(--text-1);
   overflow: hidden; /* 控制台壳：滚动只发生在内容区，侧栏与顶栏钉死 */
+}
+
+/* session 检查中的占位：与系统同底色，只放品牌徽标 + 转圈，
+   刷新时不闪登录页、不白闪。 */
+.boot-splash {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  background: var(--bg);
+}
+.boot-spinner {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  animation: boot-spin 0.8s linear infinite;
+}
+@keyframes boot-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .boot-spinner { animation: none; }
 }
 
 /* ============ 侧导航：深底控制台骨架 ============ */
@@ -631,11 +615,10 @@ onUnmounted(() => {
 .theme-item-en { font-family: var(--font-mono); font-size: var(--font-caption); letter-spacing: 0.08em; opacity: 0.65; }
 
 .main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-/* 指挥顶栏：提交框为主角，右侧是系统心跳（连接状态 + 等宽时钟 + 通知）。 */
+/* 顶栏：只留系统心跳（连接状态 + 等宽时钟 + 主题/遥控/通知），下载入口在下载页与总览。 */
 .topbar { padding: 0 var(--pad-shell); height: var(--topbar-h); flex-shrink: 0; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; align-items: center; }
 /* 居中容器：与 .content-inner 完全同款（1440 上限 + 居中），顶栏与内容区左右缘对齐。 */
 .topbar-inner { width: 100%; max-width: 1440px; margin: 0 auto; display: flex; align-items: center; gap: 12px; }
-.topbar-inner > :first-child { flex: 1; max-width: 620px; }
 .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
 /* 顶栏主题切换（2026-10-24 从侧栏挪入）：色板 + 当前主题名，紧凑一行。 */
 .theme-topbar-btn {

@@ -560,11 +560,10 @@ function gotoConnections() {
 }
 
 // ---- 快捷键（docs/07 §7）----
-// `/` 优先聚焦本页提交框（下载主战场就在这），不在本页时退回顶栏快速提交框。
+// `/` 聚焦本页提交框（下载主战场就在这）。
 useShortcuts({
   focusSubmit: () => {
-    const local = document.getElementById('task-url-input')
-    ;(local ?? document.getElementById('quick-submit'))?.focus()
+    document.getElementById('task-url-input')?.focus()
   },
   rows: () => visibleRoots.value.map((t) => ({ id: t.id, status: t.status })),
   cursorIndex,
@@ -664,18 +663,16 @@ onBeforeUnmount(() => {
       <button type="button" class="alert-close" aria-label="关闭告警" @click="tasks.dismissWarning()">知道了</button>
     </p>
 
-    <!-- 解析预览区（方案 §3：/tasks 的关键组件是 TaskList + TaskDetail，
-         提交入口是全局顶栏 QuickSubmit）。这里只放「先看看有什么清晰度再选」的
-         独有能力——一步到位的直接下载走顶栏，不在页面里重复一个同功能按钮，
-         否则用户会对着两个「下载」犹豫该点哪个。
+    <!-- 解析预览区：贴链接先解析看看清晰度，选好再加入队列；
+         多条链接走「批量导入」。
          错误分两类：解析/列表这类页面级错误走下方 .err 段落（带重试上下文），
          提交框自身的校验错误交给 QuickSubmit 内联。 -->
     <div class="submit">
-      <p class="submit-label">先解析看看清晰度（要直接下就把链接贴到顶栏）</p>
+      <p class="submit-label">先解析看看清晰度，选好再加入队列</p>
       <QuickSubmit
         v-model="url"
         input-id="task-url-input"
-        actions-layout="row"
+        :max-width="1440"
         placeholder="粘贴视频 / 音频 / 合集链接，支持 B 站、YouTube 等 yt-dlp 可解析站点"
         :submitting="submitting"
         @submit="onPreview"
@@ -1063,8 +1060,14 @@ onBeforeUnmount(() => {
    输入框不随内容区无限拉宽：URL 输入 640px 足够展示长链接，
    再宽只会把按钮挤到屏幕尽头、整行比例失衡。 */
 .submit { display: flex; flex-direction: column; gap: 8px; }
-/* 区域说明：正文档 16px，一句话说清这块是干什么的（和顶栏的分工）。 */
+/* 区域说明：正文档 16px，一句话说清这块是干什么的。 */
 .submit-label { margin: 0; font-size: var(--font-body); color: var(--text-2); }
+/* 解析预览/批量导入与输入框同行：按钮不收缩，输入框吃剩余宽度；
+   窄屏收紧按钮内边距，输入框仍保留可用宽度且不横向溢出。 */
+.submit :deep(.qsubmit-row > button) { flex-shrink: 0; white-space: nowrap; }
+@media (max-width: 767px) {
+  .submit :deep(.qsubmit-row > button) { padding-left: 10px; padding-right: 10px; }
+}
 
 /* 预览卡 */
 .preview { display: flex; gap: 14px; }

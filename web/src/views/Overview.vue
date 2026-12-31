@@ -2,7 +2,7 @@
 // 主页仪表盘（docs/14 §3.2 复刻 SaveXTube 主页 17 块 + Raccoon 自有增强）。
 //
 // 结构（首屏 → 第二屏）：
-//   1) 快速下载引导卡（顶栏 QuickSubmit 的页内镜像，输入框 id 独立）
+//   1) 快速下载引导卡（页内直接下载入口，输入框 id 独立）
 //   2) 指标行 1：运行时长 / 总下载 / 今日下载 / 成功率
 //   3) 指标行 2：下载总量 / 图片 / 视频 / 本周下载
 //   4) 指标行 3：订阅下载 / 收藏下载 / 直播录制 / 待处理问题
@@ -305,7 +305,7 @@ onBeforeUnmount(() => {
   if (pageTimer) window.clearInterval(pageTimer)
 })
 
-// ---- 快速下载（页内入口，与顶栏共用 store 的 submit） ----
+// ---- 快速下载（页内入口，走 store 的 submit） ----
 const quickUrl = ref('')
 const quickErr = ref('')
 const quickBusy = ref(false)
@@ -373,11 +373,11 @@ function goto(to: string) {
           <RButton size="sm" variant="ghost" @click="openCustom">调整主页布局</RButton>
         </template>
       </PageHeader>
-      <!-- 1) 快速下载引导卡：主页内的入口镜像（顶栏随时可贴，这里给第一次来的人一个明确起点） -->
+      <!-- 1) 快速下载引导卡：主页内的直接下载入口，给第一次来的人一个明确起点 -->
       <article class="card quick-card">
         <div class="quick-head">
           <h2>粘贴链接就能下</h2>
-          <p class="quick-hint">顶栏随时可贴；这里也可以。支持视频、音乐、播放列表与收藏夹。</p>
+          <p class="quick-hint">贴上链接直接加入下载队列。支持视频、音乐、播放列表与收藏夹。</p>
         </div>
         <QuickSubmit
           v-model="quickUrl"

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mountView, mountViewWithRouter } from '@/test/mount'
+import { ApiError } from '@/api/types'
 import App from '@/App.vue'
 
 /**
@@ -139,21 +140,14 @@ describe('App 外壳', () => {
     expect(w.find('.more-sheet').exists()).toBe(false)
   })
 
-  // R5：`/` 与 G 和弦必须在**每个页面**都能用，不是只有下载页
-  it.each(['/', '/tasks', '/history', '/media', '/subscriptions', '/settings'])(
-    '%s 页按 `/` 都能把焦点送进顶栏快速提交框',
-    async (path) => {
-      const { wrapper, router } = mountViewWithRouter(App, ROUTES)
-      await flushPromises()
-      await router.push(path)
-      await flushPromises()
-
-      press('/')
-      await flushPromises()
-      expect(document.activeElement?.id).toBe('quick-submit')
-      wrapper.unmount()
-    },
-  )
+  it('顶栏没有下载框（下载入口在下载页与总览），其余顶栏元素保留', async () => {
+    const w = await mountApp()
+    expect(w.find('.topbar').exists()).toBe(true)
+    expect(w.find('.topbar input').exists()).toBe(false)
+    expect(w.find('#quick-submit').exists()).toBe(false)
+    expect(w.find('.topbar').text()).not.toContain('粘贴链接下载')
+    expect(w.find('.theme-topbar-btn').exists()).toBe(true)
+  })
 
   it('G D 跳下载页、G S 跳设置页（和弦键）', async () => {
     const { wrapper, router } = mountViewWithRouter(App, ROUTES)
@@ -209,16 +203,47 @@ describe('App 外壳', () => {
   })
 
   it('在提交框里打字时 `/` 不被劫持（输入框内一律让行）', async () => {
-    const w = await mountApp()
-    const input = w.find('#quick-submit')
+    await mountApp()
+    const input = document.createElement('input')
+    input.id = 'typing-probe'
+    document.body.appendChild(input)
     // 必须真的 focus：trigger('focus') 只是派发一个 FocusEvent，jsdom 不会
     // 因此移动 document.activeElement，断言就变成「自证 focus 过」的空转。
-    ;(input.element as HTMLInputElement).focus()
+    input.focus()
     const ev = new KeyboardEvent('keydown', { key: '/', bubbles: true })
-    input.element.dispatchEvent(ev)
+    input.dispatchEvent(ev)
     await flushPromises()
     // 焦点仍在输入框里，且事件没有被 preventDefault（字符能正常输入）
-    expect(document.activeElement?.id).toBe('quick-submit')
+    expect(document.activeElement?.id).toBe('typing-probe')
+    input.remove()
     expect(ev.defaultPrevented).toBe(false)
+  })
+
+  // 会话 gate 三态：booting 只显示占位，登录表单只属于确认未登录。
+  // 回归背景：已登录刷新时 phase 尚在 booting，旧写法 phase!=='ready'
+  // 直接渲染 Login，每次刷新都闪一下登录页。
+  it('session 检查中只显示加载占位，不渲染登录表单；已登录随后直进系统', async () => {
+    let resolveMe!: (v: unknown) => void
+    mocks.authMe.mockImplementation(() => new Promise((r) => { resolveMe = r }))
+    const w = mountView(App, ROUTES)
+    await flushPromises()
+    expect(w.find('.boot-splash').exists()).toBe(true)
+    expect(w.find('input[type="password"]').exists()).toBe(false)
+    expect(w.find('.nav').exists()).toBe(false)
+
+    resolveMe({ user: { id: 'u-1', username: 'admin', created_at: 0 } })
+    await flushPromises()
+    expect(w.find('.boot-splash').exists()).toBe(false)
+    expect(w.find('input[type="password"]').exists()).toBe(false)
+    expect(w.find('.nav').exists()).toBe(true)
+  })
+
+  it('确认未登录（session 失效 401）才显示登录页', async () => {
+    mocks.authMe.mockRejectedValue(new ApiError('UNAUTHORIZED', '未登录', 'req-1'))
+    const w = mountView(App, ROUTES)
+    await flushPromises()
+    expect(w.find('.boot-splash').exists()).toBe(false)
+    expect(w.find('input[type="password"]').exists()).toBe(true)
+    expect(w.find('.nav').exists()).toBe(false)
   })
 })

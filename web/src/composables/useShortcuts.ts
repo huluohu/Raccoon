@@ -147,9 +147,9 @@ export function useGlobalShortcuts() {
       return
     }
 
-    // `/` 兜底：当前页没有注册行级上下文时，聚焦顶栏快速提交框。
+    // `/` 兜底：当前页没有注册行级上下文时，聚焦本页的提交框（下载页/总览）。
     if (ev.key === '/') {
-      const el = document.querySelector<HTMLElement>('#quick-submit')
+      const el = document.querySelector<HTMLElement>('#task-url-input, #overview-submit')
       if (el) {
         ev.preventDefault()
         el.focus()

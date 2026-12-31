@@ -80,9 +80,9 @@ describe('useShortcuts / useGlobalShortcuts', () => {
     w.unmount()
   })
 
-  it('没有页面上下文时 `/` 聚焦顶栏快速提交框', async () => {
+  it('没有页面上下文时 `/` 聚焦本页提交框', async () => {
     const input = document.createElement('input')
-    input.id = 'quick-submit'
+    input.id = 'task-url-input'
     document.body.appendChild(input)
 
     const { useGlobalShortcuts } = await import('@/composables/useShortcuts')

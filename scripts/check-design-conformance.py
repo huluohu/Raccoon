@@ -554,8 +554,9 @@ def check_view_component_usage() -> None:
     app = read("App.vue")
     app_tpl_m = re.search(r"<template>(.*)</template>", app, re.S)
     app_tpl = app_tpl_m.group(1) if app_tpl_m else ""
-    check("§3 全局 QuickSubmit 挂在顶栏外壳（App.vue）",
-          "<QuickSubmit" in app_tpl, "App.vue")
+    # 2026-12-31 用户点名去掉顶栏下载框：顶栏只留心跳，下载入口在下载页与总览
+    check("§3 顶栏外壳无下载框（App.vue 不挂 QuickSubmit）",
+          "<QuickSubmit" not in app_tpl, "App.vue")
     check("§3 QuickSubmit 有 id 供快捷键聚焦",
           re.search(r'id="[^"]*"', read("components/shell/QuickSubmit.vue")) is not None
           or "quick" in read("components/shell/QuickSubmit.vue").lower(),
@@ -824,10 +825,10 @@ def check_link_validation() -> None:
           and "const link = (target ?? url.value).trim()" in body
           and "await tasks.preview(link)" in body,
           "views/Tasks.vue onPreview")
-    app = read("App.vue")
-    check("§7 顶栏提交用组件抛出的规范化链接",
-          "onQuickSubmit(value" in app and "quickUrl.value = value" not in app,
-          "App.vue onQuickSubmit")
+    overview = read("views/Overview.vue")
+    check("§7 总览提交用组件抛出的规范化链接",
+          "quickSubmit" in overview and "quickUrl.value = value" not in overview,
+          "views/Overview.vue quickSubmit")
 
 
 # ---------------------------------------------------------------- §7 交互铁律
@@ -1108,8 +1109,8 @@ def check_motion() -> None:
         txt = p.read_text(encoding="utf-8", errors="ignore")
         if "infinite" in txt:
             loops.append(str(p.relative_to(ROOT)))
-    allowed_loops = {"web/src/components/task/TaskProgress.vue"}
-    check("§6 循环动画仅剩不确定进度条纹（§4 功能态）",
+    allowed_loops = {"web/src/components/task/TaskProgress.vue", "web/src/App.vue"}  # App.vue 为 session 检查占位转圈（功能态，有 reduced-motion 降级）
+    check("§6 循环动画仅剩功能态（不确定进度条纹 + 启动占位转圈）",
           set(loops) <= allowed_loops, f"多余循环动画：{sorted(set(loops) - allowed_loops)}")
     if "web/src/components/task/TaskProgress.vue" in loops:
         tp = read("components/task/TaskProgress.vue")

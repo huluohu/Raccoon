@@ -233,6 +233,18 @@ describe('Tasks 视图', () => {
     expect(store.connected).toBe(true)
   })
 
+  it('解析预览/批量导入与输入框同行（非 stack 布局），文案不指向顶栏', async () => {
+    const w = mountTasks()
+    await flushPromises()
+    const row = w.find('.submit .qsubmit-row')
+    expect(row.exists()).toBe(true)
+    expect(row.classes()).not.toContain('qsubmit-row--stack')
+    expect(row.find('#task-url-input').exists()).toBe(true)
+    expect(row.text()).toContain('解析预览')
+    expect(row.text()).toContain('批量导入')
+    expect(w.find('.submit-label').text()).not.toContain('顶栏')
+  })
+
   it('空列表显示引导空态，不甩白页', async () => {
     const w = mountTasks()
     await flushPromises()
