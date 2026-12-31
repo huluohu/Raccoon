@@ -131,6 +131,7 @@ export const api = {
       proxy?: string
       kind?: string
       playlist_items?: number
+      options?: Record<string, boolean>
     }[],
     preview = false,
   ) =>
@@ -148,6 +149,7 @@ export const api = {
       proxy?: string
       kind?: string
       playlist_items?: number
+      options?: Record<string, boolean>
     }[],
     quality?: string,
   ) =>

@@ -113,6 +113,7 @@ func downloadAndCheck(t *testing.T, eng *WebpageEngine, url string, opts Downloa
 	t.Helper()
 	opts.SaveDir = t.TempDir()
 	var notes []string
+	start := time.Now()
 	files, err := eng.Download(context.Background(), url, opts, func(p Progress) {
 		if p.Note != "" {
 			notes = append(notes, p.Note)
@@ -121,7 +122,7 @@ func downloadAndCheck(t *testing.T, eng *WebpageEngine, url string, opts Downloa
 	if err != nil {
 		t.Fatalf("Download %s 失败: %v notes=%v", url, err, notes)
 	}
-	t.Logf("%s notes: %v", url, notes)
+	t.Logf("%s 耗时 %s notes: %v", url, time.Since(start).Round(time.Millisecond), notes)
 	exts := map[string]bool{}
 	for _, f := range files {
 		exts[filepath.Ext(f.Path)] = true
@@ -130,7 +131,11 @@ func downloadAndCheck(t *testing.T, eng *WebpageEngine, url string, opts Downloa
 		}
 		t.Logf("产物 %s %d bytes", filepath.Base(f.Path), f.Size)
 	}
-	for _, ext := range []string{".html", ".md", ".png"} {
+	wantExts := []string{".html", ".md"}
+	if opts.WebpageScreenshot {
+		wantExts = append(wantExts, ".png")
+	}
+	for _, ext := range wantExts {
 		if !exts[ext] {
 			t.Errorf("缺产物 %s（files=%v notes=%v）", ext, files, notes)
 		}
@@ -185,6 +190,9 @@ func TestWebpageE2E(t *testing.T) {
 		if err == nil || !isEngineCode(err, "BOT_CHECK") {
 			t.Fatalf("验证页应明确报 BOT_CHECK，got %v", err)
 		}
+	})
+	t.Run("screenshot-on", func(t *testing.T) {
+		downloadAndCheck(t, eng, srv.URL+"/static", DownloadOpts{WebpageScreenshot: true}, "静态文章的正文第一段")
 	})
 	t.Run("static-fallback-no-chrome", func(t *testing.T) {
 		noChrome := *eng

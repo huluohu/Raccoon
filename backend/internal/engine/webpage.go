@@ -2,11 +2,15 @@ package engine
 
 // webpage.go：「存网页」引擎（普通网页链接 → 离线存档三件套）。
 //
-// 双路：
-//   - 渲染路（默认）：headless Chrome 渲染（Cookie 注入/同出口代理/滚动懒加载）
-//     → DOM 管道喂 monolith 内联成单 HTML + Markdown 正文 + 整页截图。
-//   - 静态路（降级）：浏览器缺失/启动失败/渲染超时 → monolith 直抓 URL。
-//     静态/SSR 页这条路又快又稳；SPA 在静态路可能只存到壳，事件里明示。
+// 双路（静态优先，2026-12-31 用户批准反转顺序）：
+//   - 静态路（默认）：先抓 HTML 过质量门（webpage_quality.go），达标直接
+//     monolith 内联成单 HTML + Markdown 正文，完全不开浏览器——文章/文档/
+//     公众号这类服务端渲染页又快又稳。
+//   - 渲染路（升级）：质量门不达标（SPA 空壳/懒加载占位/软墙/验证页）、
+//     用户勾了强制渲染、或开启截图时，headless Chrome 渲染（Cookie 注入/
+//     同出口代理/滚动懒加载）→ DOM 管道喂 monolith。渲染失败（验证页除外）
+//     回落静态产物，不整任务失败。
+//   - 截图可选、默认关：开截图必须走渲染路。
 //
 // 三产物任一失败不整任务失败：至少一件成功即返回产物，缺件与完整度
 // （内联成功/失败/跳过资源数）经 Progress.Note 报给 worker 写任务事件。
@@ -65,6 +69,9 @@ type WebpageEngine struct {
 	// 缩短超时。生产路径恒为零值。
 	allowPrivateForTest bool
 	hardTimeoutForTest  time.Duration
+	// renderHookForTest 非空时替代真实渲染路（断言静态命中不开浏览器、
+	// 不达标才升级、强制渲染跳过静态）。生产恒 nil。
+	renderHookForTest func(ctx context.Context, rawURL string, opts DownloadOpts, tmpDir string, art *webpageArtifacts, note func(string)) error
 }
 
 func NewWebpageEngine() *WebpageEngine {
@@ -163,7 +170,7 @@ func (e *WebpageEngine) Resolve(ctx context.Context, rawURL string, opts Resolve
 		Thumbnail: thumb,
 		Platform:  "webpage",
 		Formats: []FormatInfo{
-			{Quality: "网页存档", Note: "单 HTML + Markdown 正文 + 整页截图"},
+			{Quality: "网页存档", Note: "单 HTML + Markdown 正文（整页截图可选）"},
 		},
 	}, nil
 }
@@ -288,24 +295,74 @@ func (e *WebpageEngine) Download(ctx context.Context, rawURL string, opts Downlo
 	defer os.RemoveAll(tmpDir)
 
 	art := &webpageArtifacts{finalURL: rawURL}
-	// 渲染路优先；浏览器缺失/失败降级静态路（验证页拦截不降级——静态路存的也是验证页）。
-	if e.ChromeBin != "" && isRegularFile(e.ChromeBin) {
-		note("打开网页渲染中")
-		err = e.renderRoute(ctx, rawURL, opts, tmpDir, art, note)
+	hasChrome := (e.ChromeBin != "" && isRegularFile(e.ChromeBin)) || e.renderHookForTest != nil
+	// 静态优先：先抓 HTML 过质量门。强制渲染/开截图跳过静态直接渲染；
+	// 静态抓取本身失败（403/验证页等）也升级渲染试一次，渲染仍失败才报错。
+	var page *staticPage
+	var quality staticQuality
+	needRender := opts.WebpageForceRender || opts.WebpageScreenshot
+	renderWhy := ""
+	switch {
+	case opts.WebpageForceRender:
+		renderWhy = "用户勾选强制渲染"
+	case opts.WebpageScreenshot:
+		renderWhy = "已开启整页截图（需浏览器）"
+	}
+	if !needRender {
+		note("静态抓取网页")
+		p, ferr := e.fetchStaticPage(ctx, rawURL, opts)
+		if ferr != nil {
+			if ctx.Err() != nil || !hasChrome {
+				return nil, ferr
+			}
+			needRender = true
+			renderWhy = "静态抓取失败（" + ferr.Error() + "），升级浏览器渲染"
+		} else {
+			page = p
+			quality = assessStaticHTML(p.title, p.html)
+			note(fmt.Sprintf("静态质量门 %d 分（正文 %d 字，图片 %d 张含懒加载占位 %d 张）",
+				quality.Score, quality.TextRunes, quality.ImgTotal, quality.ImgLazy))
+			if quality.Upgrade {
+				if hasChrome {
+					needRender = true
+					renderWhy = fmt.Sprintf("静态质量门 %d 分未达标（%s），升级浏览器渲染",
+						quality.Score, strings.Join(quality.Reasons, "；"))
+				} else if quality.Challenge {
+					return nil, &EngineError{Code: "BOT_CHECK", Message: "被站点人机验证拦截，未存档验证页；可稍后重试或换出口"}
+				} else {
+					art.notes = append(art.notes, fmt.Sprintf(
+						"静态质量门 %d 分未达标（%s），但镜像未带浏览器，只能静态存档，页面可能不完整",
+						quality.Score, strings.Join(quality.Reasons, "；")))
+				}
+			}
+		}
+	}
+	if needRender && (hasChrome || e.renderHookForTest != nil) {
+		note(renderWhy)
+		if e.renderHookForTest != nil {
+			err = e.renderHookForTest(ctx, rawURL, opts, tmpDir, art, note)
+		} else {
+			err = e.renderRoute(ctx, rawURL, opts, tmpDir, art, note)
+		}
 		if err != nil {
-			var ee *EngineError
 			if isEngineCode(err, "BOT_CHECK") || ctx.Err() != nil {
 				return nil, err
 			}
-			_ = ee
-			art.notes = append(art.notes, "浏览器渲染失败，已降级静态抓取（SPA 页面可能不完整）："+err.Error())
+			if quality.Challenge {
+				// 静态已确认是验证页，渲染又没成：回落等于把验证页存下来冒充成功，不回落。
+				return nil, &EngineError{Code: "BOT_CHECK", Message: "被站点人机验证拦截，未存档验证页；可稍后重试或换出口"}
+			}
+			// 渲染失败回落静态：已有预抓 HTML 直接用，没有则现抓。
+			art.notes = append(art.notes, "浏览器渲染失败，已回落静态抓取（SPA 页面可能不完整）："+err.Error())
 			art.staticRoute = true
-			err = e.staticRoute(ctx, rawURL, opts, tmpDir, art, note)
+			err = e.staticRoute(ctx, rawURL, opts, tmpDir, art, note, page)
 		}
 	} else {
+		if needRender && !hasChrome {
+			art.notes = append(art.notes, renderWhy+"，但镜像未带浏览器，走静态抓取（JS 渲染页面可能不完整）")
+		}
 		art.staticRoute = true
-		art.notes = append(art.notes, "镜像未带浏览器，走静态抓取（JS 渲染页面可能不完整）")
-		err = e.staticRoute(ctx, rawURL, opts, tmpDir, art, note)
+		err = e.staticRoute(ctx, rawURL, opts, tmpDir, art, note, page)
 	}
 	if err != nil {
 		return nil, err
@@ -315,11 +372,14 @@ func (e *WebpageEngine) Download(ctx context.Context, rawURL string, opts Downlo
 	base := webpageBaseName(art.title, rawURL)
 	var files []DownloadedFile
 	var missing []string
-	for _, item := range []struct{ src, ext, label string }{
+	items := []struct{ src, ext, label string }{
 		{art.htmlPath, ".html", "单 HTML"},
 		{art.mdPath, ".md", "Markdown 正文"},
-		{art.pngPath, ".png", "整页截图"},
-	} {
+	}
+	if opts.WebpageScreenshot {
+		items = append(items, struct{ src, ext, label string }{art.pngPath, ".png", "整页截图"})
+	}
+	for _, item := range items {
 		if item.src == "" {
 			missing = append(missing, item.label)
 			continue
@@ -466,18 +526,20 @@ func (e *WebpageEngine) renderRoute(ctx context.Context, rawURL string, opts Dow
 		}
 	}
 	if art.mdPath == "" {
-		art.notes = append(art.notes, "Markdown 正文提取失败（页面结构异常），单 HTML 与截图不受影响")
+		art.notes = append(art.notes, "Markdown 正文提取失败（页面结构异常），单 HTML 不受影响")
 	}
 
-	// 整页截图（失败不整任务失败）。
-	if png, err := e.screenshot(rctx, chrome); err == nil && len(png) > 0 {
-		p := filepath.Join(tmpDir, "page.png")
-		if os.WriteFile(p, png, 0o644) == nil {
-			art.pngPath = p
+	// 整页截图：可选、默认关（开截图才进渲染路，见 Download）。
+	if opts.WebpageScreenshot {
+		if png, err := e.screenshot(rctx, chrome); err == nil && len(png) > 0 {
+			p := filepath.Join(tmpDir, "page.png")
+			if os.WriteFile(p, png, 0o644) == nil {
+				art.pngPath = p
+			}
 		}
-	}
-	if art.pngPath == "" {
-		art.notes = append(art.notes, "整页截图失败，单 HTML 与 Markdown 不受影响")
+		if art.pngPath == "" {
+			art.notes = append(art.notes, "整页截图失败，单 HTML 与 Markdown 不受影响")
+		}
 	}
 
 	// DOM → monolith 内联单 HTML。
@@ -508,41 +570,107 @@ func (e *WebpageEngine) renderRoute(ctx context.Context, rawURL string, opts Dow
 	return nil
 }
 
-// staticRoute monolith 直抓（无浏览器降级）。
-func (e *WebpageEngine) staticRoute(ctx context.Context, rawURL string, opts DownloadOpts, tmpDir string, art *webpageArtifacts, note func(string)) error {
-	note("静态抓取网页")
-	// 先拿标题（失败不阻断，monolith 自己会报网络错）。
-	if title, _, err := e.fetchHead(ctx, rawURL, opts.HTTPProxy, opts.Cookies); err == nil {
-		art.title = title
-	} else if isEngineCode(err, "BOT_CHECK") {
-		return err
+// staticPage 静态抓回的页面（质量门评估与 monolith 内联共用一份，不二次抓取）。
+type staticPage struct {
+	html     string
+	finalURL string
+	title    string
+}
+
+// fetchStaticPage 抓完整 HTML（带 Cookie/同出口代理，手动跟重定向记最终 URL）。
+func (e *WebpageEngine) fetchStaticPage(ctx context.Context, rawURL string, opts DownloadOpts) (*staticPage, error) {
+	client, err := httpClientWithProxy(opts.HTTPProxy, 30*time.Second)
+	if err != nil {
+		return nil, &EngineError{Code: "ENGINE_ERROR", Message: "代理配置无效：" + err.Error()}
 	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, &EngineError{Code: "ENGINE_ERROR", Message: "链接无效：" + err.Error()}
+	}
+	req.Header.Set("User-Agent", webpageUserAgent)
+	req.Header.Set("Accept", "text/html,application/xhtml+xml")
+	if opts.Cookies != "" {
+		if cookies, cerr := parseNetscapeCookies(opts.Cookies); cerr == nil {
+			if hdr := cookieHeaderFor(cookies, rawURL); hdr != "" {
+				req.Header.Set("Cookie", hdr)
+			}
+		}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, classify(ctx.Err(), "")
+		}
+		return nil, &EngineError{Code: "NET_TIMEOUT", Message: "打开网页失败：" + err.Error()}
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return nil, &EngineError{Code: "RATE_LIMITED", Message: "站点限流（429），稍后重试"}
+	case resp.StatusCode >= 500:
+		return nil, &EngineError{Code: "HTTP_5XX", Message: fmt.Sprintf("站点返回 %d", resp.StatusCode)}
+	case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized:
+		return nil, &EngineError{Code: "BOT_CHECK", Message: fmt.Sprintf("站点拒绝访问（%d），可能需要登录或被反爬拦截", resp.StatusCode)}
+	case resp.StatusCode >= 400:
+		return nil, &EngineError{Code: "HTTP_FORBIDDEN", Message: fmt.Sprintf("站点返回 %d", resp.StatusCode)}
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return nil, &EngineError{Code: "NET_TIMEOUT", Message: "读取网页失败：" + err.Error()}
+	}
+	text := string(body)
+	title := ""
+	if m := ogTitleRe.FindStringSubmatch(text); m != nil {
+		title = strings.TrimSpace(html.UnescapeString(m[1]))
+	} else if m := titleRe.FindStringSubmatch(text); m != nil {
+		title = strings.TrimSpace(html.UnescapeString(m[1]))
+	}
+	finalURL := rawURL
+	if resp.Request != nil && resp.Request.URL != nil {
+		finalURL = resp.Request.URL.String()
+	}
+	return &staticPage{html: text, finalURL: finalURL, title: title}, nil
+}
+
+// staticRoute 静态路：预抓 HTML 管道喂 monolith 内联（page 为空时现抓）。
+func (e *WebpageEngine) staticRoute(ctx context.Context, rawURL string, opts DownloadOpts, tmpDir string, art *webpageArtifacts, note func(string), page *staticPage) error {
+	if page == nil {
+		note("静态抓取网页")
+		p, err := e.fetchStaticPage(ctx, rawURL, opts)
+		if err != nil {
+			return err
+		}
+		page = p
+		if detectChallenge(page.title, page.html) {
+			return &EngineError{Code: "BOT_CHECK", Message: "被站点人机验证拦截，未存档验证页；可稍后重试或换出口"}
+		}
+	}
+	art.title = page.title
+	art.finalURL = page.finalURL
+	art.videoCount = len(videoTagRe.FindAllString(page.html, -1))
+	art.loginHint = passwordRe.MatchString(page.html)
 	htmlPath := filepath.Join(tmpDir, "page.html")
+	note("内联资源生成单 HTML")
 	inlined, failed, err := e.runMonolith(ctx, monolithInput{
-		targetURL: rawURL, cookieFile: opts.Cookies,
-		proxy: opts.HTTPProxy, output: htmlPath,
+		stdinHTML: injectBaseHref(page.html, page.finalURL), baseURL: page.finalURL,
+		cookieFile: opts.Cookies, proxy: opts.HTTPProxy, output: htmlPath,
 	})
 	art.inlined, art.failedRes = inlined, failed
 	if err != nil {
 		return err
 	}
 	art.htmlPath = htmlPath
-	// 静态路 Markdown：从抓回的 HTML 粗提取正文文本（无 DOM 引擎时的兜底）。
-	if data, rerr := os.ReadFile(htmlPath); rerr == nil {
-		if md := htmlToMarkdownLite(string(data)); strings.TrimSpace(md) != "" {
-			p := filepath.Join(tmpDir, "page.md")
-			full := webpageMarkdownHeader(art.title, rawURL) + md + "\n"
-			if os.WriteFile(p, []byte(full), 0o644) == nil {
-				art.mdPath = p
-			}
-		}
-		if art.title == "" {
-			if m := titleRe.FindStringSubmatch(string(data)); m != nil {
-				art.title = strings.TrimSpace(html.UnescapeString(m[1]))
-			}
+	// 静态路 Markdown：从原始 HTML 粗提取正文（不用内联产物，data URI 会污染文本）。
+	if md := htmlToMarkdownLite(page.html); strings.TrimSpace(md) != "" {
+		p := filepath.Join(tmpDir, "page.md")
+		full := webpageMarkdownHeader(art.title, page.finalURL) + md + "\n"
+		if os.WriteFile(p, []byte(full), 0o644) == nil {
+			art.mdPath = p
 		}
 	}
-	art.notes = append(art.notes, "静态抓取无整页截图")
+	if opts.WebpageScreenshot {
+		art.notes = append(art.notes, "静态抓取无整页截图")
+	}
 	return nil
 }
 

@@ -136,6 +136,8 @@ type submitItemJSON struct {
 	//
 	// 预览只解析第一条、下载默认拉整个列表——这个字段让用户能显式限定范围。
 	PlaylistItems int `json:"playlist_items,omitempty"`
+	// Options 任务级开关（存网页截图/强制渲染，白名单布尔键，见 task.SanitizeTaskOptions）。
+	Options map[string]any `json:"options,omitempty"`
 }
 
 // normalizeSubmitKind 归一任务通道取值；非法值返回错误。
@@ -273,6 +275,7 @@ func (s *Server) prepareSubmit(items []submitItemJSON) ([]task.SubmitItem, error
 			Proxy:         it.Proxy,
 			Kind:          kind,
 			PlaylistItems: it.PlaylistItems,
+			Options:       it.Options,
 		})
 	}
 	return out, nil

@@ -80,12 +80,12 @@ func (s *Store) CreateTaskDeduped(t *Task, dedupe bool) error {
 	_, err := s.RW.Exec(`INSERT INTO tasks
 		(id, parent_id, kind, source, source_ref, platform, url, title, thumbnail, dedupe_key, status,
 		 quality, save_path, expected_size, engine, engine_version, config_version, attempt, max_attempts,
-		 route_path, scheduled_at, convert_to, proxy, playlist_items, created_at, updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?, 'waiting', ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		 route_path, scheduled_at, convert_to, proxy, playlist_items, options, created_at, updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?, 'waiting', ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		t.ID, t.ParentID, t.Kind, t.Source, t.SourceRef, t.Platform, t.URL, nullStr(t.Title), nullStr(t.Thumbnail),
 		t.DedupeKey, nullStr(t.Quality), nullStr(t.SavePath), t.ExpectedSize, nullStr(t.Engine), nullStr(t.EngineVersion),
 		t.ConfigVersion, t.Attempt, t.MaxAttempts, t.RoutePath, t.ScheduledAt, nullStr(t.ConvertTo), t.Proxy,
-		t.PlaylistItems, t.CreatedAt, t.UpdatedAt)
+		t.PlaylistItems, t.Options, t.CreatedAt, t.UpdatedAt)
 	if err != nil {
 		if isUniqueErr(err) {
 			// 0019 后唯一索引已撤，此分支仅存于旧库迁移未跑完的窗口。
@@ -136,13 +136,13 @@ const taskSelect = `SELECT t.id, t.parent_id, t.kind, t.source, t.source_ref, t.
 	t.resume_supported, t.engine, t.engine_version, t.config_version, t.attempt, t.max_attempts,
 	t.error_code, t.error_message, t.fix_hint, t.cancel_requested, t.route_path, t.scheduled_at,
 	t.created_at, t.updated_at, t.started_at, t.finished_at, t.priority, t.convert_to, t.proxy, t.summary,
-	t.media_url, t.media_host, t.exit_used, t.playlist_items, t.external_ref FROM tasks t`
+	t.media_url, t.media_host, t.exit_used, t.playlist_items, t.external_ref, t.options FROM tasks t`
 
 func scanTask(row *sql.Row) (*Task, error) {
 	var t Task
 	var parentID, sourceRef, platform, title, thumb, waitReason, quality, savePath, engine, engineVer sql.NullString
 	var errCode, errMsg, fixHint sql.NullString
-	var routePath, convertTo, proxy, summary, mediaURL, mediaHost, exitUsed, externalRef sql.NullString
+	var routePath, convertTo, proxy, summary, mediaURL, mediaHost, exitUsed, externalRef, options sql.NullString
 	var expectedSize, scheduledAt, startedAt, finishedAt sql.NullInt64
 	var resumeFlag, cancelFlag int64 // INTEGER 列经 int64 中转（database/sql 不支持直扫 bool）
 	err := row.Scan(&t.ID, &parentID, &t.Kind, &t.Source, &sourceRef, &platform, &t.URL, &title, &thumb,
@@ -150,7 +150,7 @@ func scanTask(row *sql.Row) (*Task, error) {
 		&resumeFlag, &engine, &engineVer, &t.ConfigVersion, &t.Attempt, &t.MaxAttempts,
 		&errCode, &errMsg, &fixHint, &cancelFlag, &routePath, &scheduledAt,
 		&t.CreatedAt, &t.UpdatedAt, &startedAt, &finishedAt, &t.Priority, &convertTo, &proxy, &summary,
-		&mediaURL, &mediaHost, &exitUsed, &t.PlaylistItems, &externalRef)
+		&mediaURL, &mediaHost, &exitUsed, &t.PlaylistItems, &externalRef, &options)
 	if err != nil {
 		return nil, err
 	}
@@ -164,6 +164,7 @@ func scanTask(row *sql.Row) (*Task, error) {
 	t.MediaHost = mediaHost.String
 	t.ExitUsed = exitUsed.String
 	t.ExternalRef = externalRef.String
+	t.Options = options.String
 	t.ErrorCode = errCode.String
 	t.ErrorMessage = errMsg.String
 	t.FixHint = fixHint.String
@@ -273,7 +274,7 @@ func scanTaskRows(rows *sql.Rows) (*Task, error) {
 	var t Task
 	var parentID, sourceRef, platform, title, thumb, waitReason, quality, savePath, engine, engineVer sql.NullString
 	var errCode, errMsg, fixHint sql.NullString
-	var routePath, convertTo, proxy, summary, mediaURL, mediaHost, exitUsed, externalRef sql.NullString
+	var routePath, convertTo, proxy, summary, mediaURL, mediaHost, exitUsed, externalRef, options sql.NullString
 	var expectedSize, scheduledAt, startedAt, finishedAt sql.NullInt64
 	var resumeFlag, cancelFlag int64 // INTEGER 列经 int64 中转（database/sql 不支持直扫 bool）
 	err := rows.Scan(&t.ID, &parentID, &t.Kind, &t.Source, &sourceRef, &platform, &t.URL, &title, &thumb,
@@ -281,7 +282,7 @@ func scanTaskRows(rows *sql.Rows) (*Task, error) {
 		&resumeFlag, &engine, &engineVer, &t.ConfigVersion, &t.Attempt, &t.MaxAttempts,
 		&errCode, &errMsg, &fixHint, &cancelFlag, &routePath, &scheduledAt,
 		&t.CreatedAt, &t.UpdatedAt, &startedAt, &finishedAt, &t.Priority, &convertTo, &proxy, &summary,
-		&mediaURL, &mediaHost, &exitUsed, &t.PlaylistItems, &externalRef)
+		&mediaURL, &mediaHost, &exitUsed, &t.PlaylistItems, &externalRef, &options)
 	if err != nil {
 		return nil, err
 	}
@@ -295,6 +296,7 @@ func scanTaskRows(rows *sql.Rows) (*Task, error) {
 	t.MediaHost = mediaHost.String
 	t.ExitUsed = exitUsed.String
 	t.ExternalRef = externalRef.String
+	t.Options = options.String
 	t.ErrorCode = errCode.String
 	t.ErrorMessage = errMsg.String
 	t.FixHint = fixHint.String

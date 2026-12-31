@@ -55,6 +55,14 @@ const chosenFormat = ref('')
  */
 const submitMode = ref<'media' | 'webpage'>('media')
 const isWebpageMode = computed(() => submitMode.value === 'webpage')
+/** 存网页开关：整页截图（默认关，初值跟设置 download.webpage_screenshot）/ 强制渲染。 */
+const webpageScreenshot = ref(false)
+const webpageForceRender = ref(false)
+/** 提交时透传的任务 options（只带显式勾选，截图关也显式传 false 覆盖设置项）。 */
+const webpageOptions = computed<Record<string, boolean>>(() => ({
+  webpage_screenshot: webpageScreenshot.value,
+  ...(webpageForceRender.value ? { webpage_force_render: true } : {}),
+}))
 
 function setSubmitMode(mode: 'media' | 'webpage') {
   if (submitMode.value === mode) return
@@ -94,8 +102,13 @@ const skipPreview = ref(false)
 async function loadViewConfig(): Promise<void> {
   try {
     const res = await api.getConfig()
-    const v = (res.items ?? []).find((it: { key: string; value?: unknown }) => it.key === 'download.skip_preview')?.value
+    const items = res.items ?? []
+    const v = items.find((it: { key: string; value?: unknown }) => it.key === 'download.skip_preview')?.value
     skipPreview.value = v === true || v === 'true'
+    const shot = items.find(
+      (it: { key: string; value?: unknown }) => it.key === 'download.webpage_screenshot',
+    )?.value
+    webpageScreenshot.value = shot === true || shot === 'true'
   } catch {
     /* 配置读不到不影响主流程 */
   }
@@ -121,7 +134,7 @@ async function onPreview(target?: string) {
       return
     }
     try {
-      await tasks.submit(link, undefined, undefined, 'webpage')
+      await tasks.submit(link, undefined, undefined, 'webpage', undefined, webpageOptions.value)
       url.value = ''
       toast.success('已加入存网页队列')
     } catch (e) {
@@ -316,8 +329,14 @@ async function onBatchSubmit(mode: 'normal' | 'parent') {
   // 用户在批量面板里根本选不到产物格式。
   // 存网页不带 quality / convert_to / 通道：那些是媒体下载的概念，
   // kind="webpage" 一项就把整批强制到网页存档引擎。
-  const payload: { url: string; quality?: string; kind?: string; convert_to?: string }[] = webpage
-    ? items.map((i) => ({ url: i.url, kind: 'webpage' }))
+  const payload: {
+    url: string
+    quality?: string
+    kind?: string
+    convert_to?: string
+    options?: Record<string, boolean>
+  }[] = webpage
+    ? items.map((i) => ({ url: i.url, kind: 'webpage', options: webpageOptions.value }))
     : items.map((i) => ({
         url: i.url,
         quality: i.quality || 'best',
@@ -721,7 +740,7 @@ onBeforeUnmount(() => {
            不抢输入框那一行的位置（解析预览/批量导入与输入框同行的布局不变）。 -->
       <div class="submit-head">
         <p class="submit-label">
-          {{ isWebpageMode ? '把整个网页存下来，正文、图片与整页截图一并保存' : '先解析看看清晰度，选好再加入队列' }}
+          {{ isWebpageMode ? '把整个网页存下来，单 HTML 与 Markdown 正文一并保存' : '先解析看看清晰度，选好再加入队列' }}
         </p>
         <div class="mode-switch" role="radiogroup" aria-label="提交模式">
           <button
@@ -740,6 +759,17 @@ onBeforeUnmount(() => {
             {{ opt.label }}
           </button>
         </div>
+      </div>
+      <div v-if="isWebpageMode" class="webpage-opts">
+        <label class="webpage-opt">
+          <input v-model="webpageScreenshot" type="checkbox" />
+          整页截图
+        </label>
+        <label class="webpage-opt">
+          <input v-model="webpageForceRender" type="checkbox" />
+          强制渲染
+        </label>
+        <span class="webpage-opt-hint">默认静态抓取，页面不完整时自动升级浏览器渲染；开截图或强制渲染会直接用浏览器，明显变慢</span>
       </div>
       <QuickSubmit
         v-model="url"
@@ -1153,6 +1183,11 @@ onBeforeUnmount(() => {
 .submit-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 /* 区域说明：正文档 16px，一句话说清这块是干什么的。 */
 .submit-label { margin: 0; font-size: var(--font-body); color: var(--text-2); }
+/* 存网页开关行：截图/强制渲染两个复选 + 一句代价说明，窄屏自动换行不溢出。 */
+.webpage-opts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; margin: 8px 0; }
+.webpage-opt { display: inline-flex; align-items: center; gap: 6px; font-size: var(--font-aux); color: var(--text-2); cursor: pointer; }
+.webpage-opt input { accent-color: var(--accent); }
+.webpage-opt-hint { font-size: var(--font-aux); color: var(--text-3, var(--text-2)); }
 /* 模式切换：与清晰度/格式同一套选中语言（accent 边 + accent-soft 底），
    只是收成一个分段控件，克制不喧宾夺主。 */
 .mode-switch {

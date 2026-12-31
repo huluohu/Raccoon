@@ -93,6 +93,10 @@ type (
 		// Referer 下载请求的 Referer 头（--referer）。芒果TV 等站点的媒体 CDN
 		// 校验 Referer 必须是站内页；直链任务不需要，平台引擎自己注入。
 		Referer string
+		// WebpageScreenshot 存网页整页截图（可选、默认关；开则强制走浏览器渲染路）。
+		WebpageScreenshot bool
+		// WebpageForceRender 存网页跳过静态路与质量门，直接浏览器渲染。
+		WebpageForceRender bool
 	}
 )
 

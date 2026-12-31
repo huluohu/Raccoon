@@ -42,6 +42,7 @@ type Task struct {
 	FixHint         string  `json:"fix_hint,omitempty"` // JSON：{action,label}
 	CancelRequested bool    `json:"cancel_requested"`
 	ExternalRef     string  `json:"external_ref,omitempty"` // 外部通道引用（qB hash/115 离线 ID/aMule hash），重启后凭它重挂轮询
+	Options         string  `json:"options,omitempty"`      // 任务级选项 JSON（存网页截图/强制渲染等提交时开关，白名单键）
 	RoutePath       string  `json:"route_path,omitempty"`   // 存储策略「走了哪条路」（docs/01 §3.4）
 	Priority        int     `json:"priority"`               // 领取顺序权重：>0 插队（waiting 队列 priority DESC, created_at ASC）
 	ScheduledAt     *int64  `json:"scheduled_at,omitempty"`
