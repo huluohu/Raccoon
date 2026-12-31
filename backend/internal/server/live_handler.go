@@ -8,9 +8,11 @@ package server
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/huluohu/raccoon/internal/httpx"
+	"github.com/huluohu/raccoon/internal/resolve"
 	"github.com/huluohu/raccoon/internal/store"
 	"github.com/huluohu/raccoon/internal/task"
 )
@@ -199,12 +201,20 @@ func (s *Server) handleLiveRecord(w http.ResponseWriter, r *http.Request) error 
 }
 
 // roomIDFromURL 从房间 URL 提取房间号。
-func roomIDFromURL(url string) string {
-	u := strings.TrimRight(url, "/")
-	if i := strings.LastIndex(u, "/"); i >= 0 && i < len(u)-1 {
-		return u[i+1:]
+func roomIDFromURL(raw string) string {
+	// 斗鱼/虎牙走平台解析（query/fragment 不污染房间号）；其余取路径末段。
+	if _, roomID, ok := resolve.IsLivePlatformURL(raw); ok {
+		return roomID
 	}
-	return u
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return strings.TrimRight(raw, "/")
+	}
+	parts := strings.FieldsFunc(u.Path, func(r rune) bool { return r == '/' })
+	if len(parts) > 0 {
+		return parts[len(parts)-1]
+	}
+	return raw
 }
 
 func containsStr(list []string, s string) bool {

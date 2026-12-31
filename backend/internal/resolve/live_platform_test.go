@@ -84,6 +84,13 @@ func TestProbeHuya(t *testing.T) {
 	if err != nil || room.Live {
 		t.Fatalf("未开播应 Live=false：%+v err=%v", room, err)
 	}
+	// 未开播真实形态：profileRoom 是字符串且无 stream 字段（虎牙 520520 实测），
+	// 不能整包解析失败误报上游异常。
+	offReal := `{"status":200,"message":"","data":{"liveStatus":"OFF","profileInfo":{"nick":"骚男","profileRoom":"520520"},"liveData":{"roomName":"","introduction":"骚男直播间"}}}`
+	room, err = ProbeHuya(context.Background(), "520520", huyaClient(t, offReal))
+	if err != nil || room.Live || room.Uploader != "骚男" {
+		t.Fatalf("未开播真实形态解析不对：%+v err=%v", room, err)
+	}
 }
 
 func TestResolveHuyaStream(t *testing.T) {

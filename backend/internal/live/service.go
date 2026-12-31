@@ -45,7 +45,9 @@ type Service struct {
 	hc     *http.Client
 	probe  func(ctx context.Context, platform, roomID string) (bool, error) // 可注入（测试）
 	mu     sync.Mutex
-	probes map[string]bool // 源 ID → 探测中（单飞）
+	probes map[string]bool  // 源 ID → 探测中（单飞）
+	fails  map[string]int   // 源 ID → 连续探测失败次数（退避用，内存态）
+	nextAt map[string]int64 // 源 ID → 退避后最早再探时间（unix ms）
 }
 
 // New 构造守护服务。
@@ -56,6 +58,8 @@ func New(st *store.Store, cfg *config.Config, mgr *task.Manager, logger *logx.Lo
 		mgr:    mgr,
 		log:    logger,
 		probes: map[string]bool{},
+		fails:  map[string]int{},
+		nextAt: map[string]int64{},
 	}
 	s.probe = s.probeLiveStatus
 	return s
@@ -101,6 +105,12 @@ func (s *Service) scanDue(ctx context.Context) {
 		if ls.LastCheckedAt != nil && now-*ls.LastCheckedAt < int64(interval)*1000 {
 			continue
 		}
+		s.mu.Lock()
+		backoffUntil := s.nextAt[ls.ID]
+		s.mu.Unlock()
+		if now < backoffUntil {
+			continue // 探测失败退避中，不高频打平台 API
+		}
 		// panic 兜底（2026-12-31 功能审查补）：探测循环的 panic 此前直接杀死
 		// 整个进程。ls 按参传入（go.mod go1.21 语义，闭包捕获循环变量会串）。
 		go func(ls *store.LiveSource) {
@@ -131,9 +141,23 @@ func (s *Service) ProbeOne(ctx context.Context, ls *store.LiveSource) error {
 
 	liveOn, err := s.probe(ctx, ls.Platform, ls.RoomID)
 	if err != nil {
+		// 失败指数退避：间隔 ×2/×4/×8 封顶，避免接口异常时每轮全速重试。
+		interval := ls.CheckIntervalSec
+		if interval < 60 {
+			interval = 60
+		}
+		s.mu.Lock()
+		s.fails[ls.ID]++
+		mult := 1 << min(s.fails[ls.ID], 3)
+		s.nextAt[ls.ID] = time.Now().UnixMilli() + int64(interval*mult)*1000
+		s.mu.Unlock()
 		_ = s.st.MarkLiveSourceStatus(ls.ID, "error", err.Error(), false)
 		return err
 	}
+	s.mu.Lock()
+	delete(s.fails, ls.ID)
+	delete(s.nextAt, ls.ID)
+	s.mu.Unlock()
 	if !liveOn {
 		_ = s.st.MarkLiveSourceStatus(ls.ID, "offline", "", false)
 		return nil

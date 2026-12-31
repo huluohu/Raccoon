@@ -41,6 +41,9 @@ type LiveRoom struct {
 	Live      bool
 	// StreamURL FLV 直链（仅 ResolveLiveStream 填充，带防盗链时效）。
 	StreamURL string
+	// StreamURLs 全部 CDN 直链（虎牙多节点，防盗链各算各的；首个同 StreamURL）。
+	// 录制断流时轮换节点续拉，单节点死了不整段失败。
+	StreamURLs []string
 	// BitrateKbps 选中档位码率（kbps，0=未知/原画）。
 	BitrateKbps int
 	// Qualities 可用档位名（展示用）。
@@ -184,6 +187,7 @@ func ResolveDouyuStream(ctx context.Context, roomID string, maxBitrateKbps int, 
 		}
 	}
 	room.StreamURL = data.RtmpURL + "/" + data.RtmpLive
+	room.StreamURLs = []string{room.StreamURL}
 	room.BitrateKbps = bit
 	for _, m := range first.Multirates {
 		room.Qualities = append(room.Qualities, m.Name)
@@ -285,8 +289,10 @@ type huyaProfileResp struct {
 	Data    *struct {
 		LiveStatus string `json:"liveStatus"` // ON / OFF
 		Profile    struct {
-			Nick        string `json:"nick"`
-			ProfileRoom int64  `json:"profileRoom"`
+			Nick string `json:"nick"`
+			// profileRoom 开播时是数字、未开播时是字符串（2026-12-31 实测），
+			// 用 json.RawMessage 兼容，否则未开播整包解析失败误报上游异常。
+			ProfileRoom json.RawMessage `json:"profileRoom"`
 		} `json:"profileInfo"`
 		LiveData struct {
 			RoomName     string `json:"roomName"`
@@ -330,12 +336,16 @@ func huyaProfileRoomID(ctx context.Context, roomID string, hc *http.Client) (str
 		return "", fmt.Errorf("%w：虎牙房间 %s 页面无房间数据", ErrNotFound, room)
 	}
 	var data struct {
-		ProfileRoom int64 `json:"profileRoom"`
+		ProfileRoom json.RawMessage `json:"profileRoom"`
 	}
-	if err := json.Unmarshal(m[1], &data); err != nil || data.ProfileRoom == 0 {
+	if err := json.Unmarshal(m[1], &data); err != nil {
 		return "", fmt.Errorf("%w：虎牙房间 %s 无法解析 profileRoom", ErrUpstream, room)
 	}
-	return strconv.FormatInt(data.ProfileRoom, 10), nil
+	id := strings.Trim(string(data.ProfileRoom), `"`)
+	if id == "" || id == "0" || id == "null" {
+		return "", fmt.Errorf("%w：虎牙房间 %s 无法解析 profileRoom", ErrUpstream, room)
+	}
+	return id, nil
 }
 
 func huyaProfile(ctx context.Context, roomID string, hc *http.Client) (*huyaProfileResp, string, error) {
@@ -468,12 +478,19 @@ func ResolveHuyaStream(ctx context.Context, roomID string, maxBitrateKbps int, h
 			room.Qualities = append(room.Qualities, q.Name)
 		}
 	}
-	st := r.Data.Stream.BaseSteamInfoList[0]
-	anti, err := huyaAntiCode(st.SFlvAntiCode, st.LPresenterUID, st.SStreamName, ratio)
-	if err != nil {
-		return nil, fmt.Errorf("%w：虎牙防盗链参数重算失败 %v", ErrUpstream, err)
+	// 全部 CDN 节点各算防盗链（参数与节点绑定，换 host 直用会 403 实测）。
+	for _, st := range r.Data.Stream.BaseSteamInfoList {
+		anti, err := huyaAntiCode(st.SFlvAntiCode, st.LPresenterUID, st.SStreamName, ratio)
+		if err != nil {
+			continue
+		}
+		room.StreamURLs = append(room.StreamURLs,
+			st.SFlvURL+"/"+st.SStreamName+"."+st.SFlvURLSuffix+"?"+anti)
 	}
-	room.StreamURL = st.SFlvURL + "/" + st.SStreamName + "." + st.SFlvURLSuffix + "?" + anti
+	if len(room.StreamURLs) == 0 {
+		return nil, fmt.Errorf("%w：虎牙防盗链参数重算失败", ErrUpstream)
+	}
+	room.StreamURL = room.StreamURLs[0]
 	room.BitrateKbps = ratio
 	return room, nil
 }
@@ -488,14 +505,24 @@ func IsLivePlatformURL(rawURL string) (platform, roomID string, ok bool) {
 	parts := strings.FieldsFunc(u.Path, func(r rune) bool { return r == '/' })
 	switch {
 	case host == "douyu.com" || host == "www.douyu.com" || host == "m.douyu.com":
-		// /9999 或 /topic/9999
-		for _, p := range parts {
-			if _, err := strconv.ParseInt(p, 10, 64); err == nil {
-				return "douyu", p, true
+		// 仅 /9999 或 /topic/9999 是房间；/directory/... 等分类页不误路由。
+		if len(parts) == 1 {
+			if _, err := strconv.ParseInt(parts[0], 10, 64); err == nil {
+				return "douyu", parts[0], true
+			}
+		}
+		if len(parts) == 2 && parts[0] == "topic" {
+			if _, err := strconv.ParseInt(parts[1], 10, 64); err == nil {
+				return "douyu", parts[1], true
 			}
 		}
 	case host == "huya.com" || host == "www.huya.com" || host == "m.huya.com":
-		if len(parts) >= 1 && parts[0] != "video" {
+		// /<房间号或个性域名>；分类/视频等站内路径不是房间。
+		if len(parts) == 1 {
+			switch parts[0] {
+			case "video", "g", "subscribe", "myfollow", "rank", "search":
+				return "", "", false
+			}
 			return "huya", parts[0], true
 		}
 	}
