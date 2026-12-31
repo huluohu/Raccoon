@@ -98,7 +98,9 @@ function sourceTypeText(s: Subscription): string {
         <div><dt>周期</dt><dd>{{ s.interval_min }} 分钟</dd></div>
       </dl>
 
-      <p v-if="s.error_note" class="err-note">{{ s.error_note }}</p>
+      <p v-if="s.error_note" class="err-note">
+        {{ s.error_note }}<template v-if="(s.fail_count ?? 0) > 1">（连续失败 {{ s.fail_count }} 次，已自动退避）</template>
+      </p>
 
       <footer class="card-foot">
         <RButton

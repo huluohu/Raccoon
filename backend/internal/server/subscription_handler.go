@@ -121,6 +121,11 @@ func (s *Server) handleSubCreate(w http.ResponseWriter, r *http.Request) error {
 		CredentialID: req.CredentialID,
 	}
 	if err := s.store.CreateSubscription(sub); err != nil {
+		// (platform, source_type, source_id) 唯一约束：重复订阅同一来源
+		// 此前落成 500「订阅创建失败」，用户看不出是已订阅过。
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return httpx.Conflict("该来源已订阅")
+		}
 		s.log.Error("订阅创建失败", map[string]any{"err": err.Error()})
 		return httpx.Internal("订阅创建失败")
 	}
