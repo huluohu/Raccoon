@@ -1128,6 +1128,10 @@ func platformOf(extractorKey, url string) string {
 		return "tiktok"
 	case strings.Contains(k, "douyin"):
 		return "douyin"
+	case strings.Contains(k, "douyu"):
+		return "douyu"
+	case strings.Contains(k, "huya"):
+		return "huya"
 	// 「x」必须整词匹配：Contains(k,"x") 会把 Generic 等任意含 x 的 extractor
 	// 键误判成 X 平台，凭据中心就会错拿 twitter Cookie 去请求别的站。
 	case strings.Contains(k, "twitter"), k == "x":
@@ -1175,6 +1179,10 @@ func platformOf(extractorKey, url string) string {
 		return "bilibili"
 	case hostMatches(host, "douyin.com"), hostMatches(host, "iesdouyin.com"):
 		return "douyin"
+	case hostMatches(host, "douyu.com"):
+		return "douyu"
+	case hostMatches(host, "huya.com"):
+		return "huya"
 	case hostMatches(host, "tiktok.com"):
 		return "tiktok"
 	case hostMatches(host, "music.163.com"):

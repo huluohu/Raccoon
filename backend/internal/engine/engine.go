@@ -25,6 +25,7 @@ type Set struct {
 	Tencent    *TencentEngine  // 腾讯视频（自研解析，免费内容免登录）
 	Telegram   *TelegramEngine // Telegram 频道帖子（自研解析 embed 公开页）
 	Webpage    *WebpageEngine  // 存网页（普通网页 → 单 HTML/Markdown/截图）
+	Live       *LiveEngine     // 斗鱼/虎牙直播（自研取流 + ffmpeg 分段）
 	FFmpegBin  string          // 可为空（降级）
 	FFprobeBin string          // 可为空（降级）；由 NewSet 自动探测，与 ffmpeg 同目录
 	ffmpegErr  error           // 缓存 ffmpeg 自检结果
@@ -51,6 +52,7 @@ func NewSet(ytdlpBin, ffmpegBin string) *Set {
 		Tencent:    NewTencentEngine(ytdlp),
 		Telegram:   NewTelegramEngine(ytdlp),
 		Webpage:    NewWebpageEngine(),
+		Live:       NewLiveEngine(ffmpegBin),
 		FFmpegBin:  ffmpegBin,
 		FFprobeBin: ffprobeBin,
 	}
@@ -105,6 +107,12 @@ func (s *Set) EngineFor(rawURL string) Engine {
 	// Telegram 频道帖子：自研解析 embed 公开页；频道主页/邀请链接回退 yt-dlp。
 	if s.Telegram != nil && resolve.IsTelegramURL(rawURL) {
 		return s.Telegram
+	}
+	// 斗鱼/虎牙直播间：自研取流（yt-dlp 斗鱼提取器失效、虎牙下载 403，2026-12-31 实测）。
+	if s.Live != nil {
+		if _, _, ok := resolve.IsLivePlatformURL(rawURL); ok {
+			return s.Live
+		}
 	}
 	if IsGalleryURL(rawURL) {
 		return s.GalleryDL

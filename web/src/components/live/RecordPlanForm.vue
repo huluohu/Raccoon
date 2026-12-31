@@ -63,7 +63,7 @@ const DEFAULT_VALUE: LiveFormValue = {
   platform: 'bilibili',
   room_url: '',
   title: '',
-  quality: 'best',
+  quality: '1080p',
   record_plan: 'manual',
   schedule_json: '',
   segment_min: 30,

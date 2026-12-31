@@ -28,6 +28,7 @@ import (
 
 	"github.com/huluohu/raccoon/internal/config"
 	"github.com/huluohu/raccoon/internal/logx"
+	"github.com/huluohu/raccoon/internal/resolve"
 	"github.com/huluohu/raccoon/internal/store"
 	"github.com/huluohu/raccoon/internal/task"
 )
@@ -94,8 +95,8 @@ func (s *Service) scanDue(ctx context.Context) {
 			continue
 		}
 		interval := ls.CheckIntervalSec
-		if interval <= 0 {
-			interval = 60
+		if interval < 60 {
+			interval = 60 // 探测频率下限：防高频打平台 API 触发风控
 		}
 		if ls.LastCheckedAt != nil && now-*ls.LastCheckedAt < int64(interval)*1000 {
 			continue
@@ -152,10 +153,7 @@ func (s *Service) ProbeOne(ctx context.Context, ls *store.LiveSource) error {
 // startRecording 提交录制任务 + 建录制记录 + 置 recording 态。
 // 去重冲突（该房间已有同任务）静默跳过——上一轮可能刚提交过。
 func (s *Service) startRecording(ctx context.Context, ls *store.LiveSource) error {
-	quality := ls.Quality
-	if quality == "" {
-		quality = s.cfg.GetString("download.default_quality")
-	}
+	quality := liveQuality(ls.Quality, s.cfg.GetString("download.default_quality"))
 	results, err := s.mgr.Submit([]task.SubmitItem{{URL: ls.RoomURL, Quality: quality}}, task.SourceLive, ls.ID)
 	if err != nil {
 		s.log.Error("自动录制任务创建失败", map[string]any{"source_id": ls.ID, "err": err.Error()})
@@ -178,8 +176,22 @@ func (s *Service) startRecording(ctx context.Context, ls *store.LiveSource) erro
 // probeLiveStatus 开播探测（bilibili：房间状态 API，live_status==1 即开播）。
 // 走 net.proxy 配置的代理（探测与录制必须同出口，否则「探测得到、录制连不上」）。
 func (s *Service) probeLiveStatus(ctx context.Context, platform, roomID string) (bool, error) {
+	if platform == "douyu" || platform == "huya" {
+		hc := s.probeClient()
+		var room *resolve.LiveRoom
+		var err error
+		if platform == "douyu" {
+			room, err = resolve.ProbeDouyu(ctx, roomID, hc)
+		} else {
+			room, err = resolve.ProbeHuya(ctx, roomID, hc)
+		}
+		if err != nil {
+			return false, err
+		}
+		return room.Live, nil
+	}
 	if platform != "bilibili" {
-		return false, fmt.Errorf("平台 %s 不支持自动探测（实测清单仅 bilibili）", platform)
+		return false, fmt.Errorf("平台 %s 不支持自动探测（实测清单：bilibili、douyu、huya）", platform)
 	}
 	room := strings.TrimSpace(roomID)
 	if room == "" {
@@ -194,13 +206,7 @@ func (s *Service) probeLiveStatus(ctx context.Context, platform, roomID string) 
 		return false, err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Raccoon/1.0")
-	transport := http.DefaultTransport
-	if proxy := strings.TrimSpace(s.cfg.GetString("net.proxy")); proxy != "" {
-		if pu, perr := url.Parse(proxy); perr == nil {
-			transport = &http.Transport{Proxy: http.ProxyURL(pu)}
-		}
-	}
-	client := &http.Client{Timeout: 8 * time.Second, Transport: transport}
+	client := s.probeClient()
 	resp, err := client.Do(req)
 	if err != nil {
 		return false, fmt.Errorf("开播探测请求失败: %w", err)
@@ -222,6 +228,36 @@ func (s *Service) probeLiveStatus(ctx context.Context, platform, roomID string) 
 		return false, fmt.Errorf("开播探测接口返回 code=%d", body.Code)
 	}
 	return body.Data.LiveStatus == 1, nil
+}
+
+// probeClient 探测 HTTP 客户端：走 net.proxy，与录制同出口。
+func (s *Service) probeClient() *http.Client {
+	transport := http.DefaultTransport
+	if proxy := strings.TrimSpace(s.cfg.GetString("net.proxy")); proxy != "" {
+		if pu, perr := url.Parse(proxy); perr == nil {
+			transport = &http.Transport{Proxy: http.ProxyURL(pu)}
+		}
+	}
+	return &http.Client{Timeout: 8 * time.Second, Transport: transport}
+}
+
+// liveQuality 直播画质：源上显式配置优先（用户可改到 best 原画）；
+// 未配置时跟随 download.default_quality，但默认上限 1080p——
+// 直播原画码率可达 10Mbps+，默认不吃满带宽/磁盘。
+func liveQuality(sourceQuality, defaultQuality string) string {
+	if q := strings.TrimSpace(sourceQuality); q != "" {
+		return q
+	}
+	q := strings.TrimSpace(defaultQuality)
+	if q == "" || q == "best" {
+		return "1080p"
+	}
+	if strings.HasSuffix(q, "p") {
+		if h, err := strconv.Atoi(strings.TrimSuffix(q, "p")); err == nil && h > 1080 {
+			return "1080p"
+		}
+	}
+	return q
 }
 
 // scheduleWindow 时段计划（schedule_json）：{"days":[1,2],"start":"20:00","end":"23:30"}。

@@ -97,6 +97,10 @@ type (
 		WebpageScreenshot bool
 		// WebpageForceRender 存网页跳过静态路与质量门，直接浏览器渲染。
 		WebpageForceRender bool
+		// Quality 内部质量档原文（1080p/best…）；直播引擎据此选码率档。
+		Quality string
+		// SegmentSec 直播录制分段时长（秒）；0=引擎默认。仅直播任务设置。
+		SegmentSec int
 	}
 )
 
