@@ -22,6 +22,7 @@ import (
 	"github.com/huluohu/raccoon/internal/config"
 	"github.com/huluohu/raccoon/internal/httpx"
 	"github.com/huluohu/raccoon/internal/logx"
+	"github.com/huluohu/raccoon/internal/netguard"
 	"github.com/huluohu/raccoon/internal/store"
 )
 
@@ -45,6 +46,13 @@ func newSecEnv(t *testing.T) (srv *Server, baseURL, username, password string) {
 		t.Fatalf("构造 Server 失败: %v", err)
 	}
 	t.Cleanup(func() { s.ShutdownTasks(2 * time.Second) })
+	// SSRF 重定向预检桩（2026-12-31 实测踩过）：提交入口的第二层闸会对 URL
+	// 真发 GET 探测重定向链——不桩掉时每次提交都对公网站点发真实请求
+	//（CI 上慢且不可控），还会拉宽两次提交的间隔，把「队列里已有同链接」
+	// 这类判重用例的第一条任务送进终态，判重窗口就此失稳。
+	// 桩返回恒 200（非重定向→链即结束），单测仍覆盖闸门的判定逻辑本身。
+	restore := netguard.SetTransportForTest(&ssrfFakeRT{})
+	t.Cleanup(restore)
 	ts := httptestServer(t, s)
 
 	username, password = "sectest", "Passw0rd-123"
